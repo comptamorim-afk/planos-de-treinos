@@ -41,16 +41,20 @@
 
 <!-- LOGIN -->
 <div id="auth" class="authwrap" hidden>
-  <form id="authForm" class="card auth" autocomplete="on">
+  <form id="authForm" class="card auth" autocomplete="on" novalidate>
     <div class="brand"><img src="icon.svg" alt="" width="52" height="52"><h1>Planos<br>de Treinos</h1></div>
-    <p class="mute">Monte treinos, desenhe exercícios e veja o que outros treinadores criaram.</p>
-    <div class="seg" role="group" aria-label="Entrar ou criar conta">
+    <p class="mute" id="authHint">Monte treinos, desenhe exercícios e veja o que outros treinadores criaram.</p>
+    <div class="seg" id="seg" role="group" aria-label="Entrar ou criar conta">
       <button type="button" id="tabIn" aria-pressed="true">Entrar</button>
       <button type="button" id="tabUp" aria-pressed="false">Criar conta</button>
     </div>
-    <label class="f">Usuário<input id="user" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="20" required placeholder="ex: prof_carlos"></label>
-    <label class="f">Senha<input id="pass" type="password" autocomplete="current-password" minlength="6" required placeholder="mínimo 6 caracteres"></label>
+    <label class="f" id="fUser"><span>Usuário</span><input id="user" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="120" placeholder="ex: prof_carlos"></label>
+    <label class="f" id="fEmail" hidden><span>E-mail (para recuperar a senha)</span><input id="email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="120" placeholder="voce@exemplo.com"></label>
+    <label class="f" id="fPass"><span>Senha</span><input id="pass" type="password" autocomplete="current-password" placeholder="mínimo 6 caracteres"></label>
+    <label class="f" id="fPass2" hidden><span>Repita a nova senha</span><input id="pass2" type="password" autocomplete="new-password" placeholder="digite de novo"></label>
     <button class="primary big" id="authBtn">Entrar</button>
+    <button type="button" class="ghost" id="forgotLink" hidden>Esqueci minha senha</button>
+    <button type="button" class="ghost" id="backLink" hidden>Voltar</button>
     <p id="authMsg" role="alert" class="err"></p>
     <p id="demo" class="note" hidden>Modo demonstração: as contas ficam só neste navegador. Para contas reais e treinos compartilhados, configure o Supabase em <code>config.js</code> (veja o README).</p>
   </form>
@@ -66,7 +70,7 @@
       <button data-v="comunidade" aria-pressed="false">Comunidade</button>
       <button data-v="goleiros" aria-pressed="false">Meus atletas</button>
     </nav>
-    <div class="who"><span class="av" id="av" aria-hidden="true"></span><span id="me"></span>
+    <div class="who"><button class="av" id="av" aria-label="Meu perfil" aria-haspopup="dialog"></button><span id="me"></span>
       <button id="out" class="ghost" aria-label="Sair"><svg class="ic"><use href="#i-out"/></svg><span class="lbl">Sair</span></button></div>
   </div>
 </header>
@@ -186,6 +190,45 @@
   <button data-v="comunidade" aria-pressed="false"><svg class="ic"><use href="#i-people"/></svg><span>Comunidade</span></button>
   <button data-v="goleiros" aria-pressed="false"><svg class="ic"><use href="#i-chart"/></svg><span>Atletas</span></button>
 </nav>
+</div>
+
+<!-- PERFIL (abre ao tocar na bolinha do topo) -->
+<div id="prof" class="modalwrap" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="profT">
+    <div class="mhead"><h2 id="profT">Meu perfil</h2><button id="profX" class="ghost" aria-label="Fechar">✕</button></div>
+
+    <div class="pfoto">
+      <span class="avbig" id="avBig" aria-hidden="true"></span>
+      <div class="pbtns">
+        <button type="button" id="foto" class="primary">Trocar foto</button>
+        <button type="button" id="fotoDel" class="ghost danger" hidden>Remover foto</button>
+        <input type="file" id="fotoIn" accept="image/*" hidden>
+      </div>
+    </div>
+
+    <dl class="pdata">
+      <dt>Conta</dt><dd id="pNome"></dd>
+      <dt>E-mail</dt><dd id="pMail"></dd>
+      <dt>Senha</dt><dd>••••••••</dd>
+    </dl>
+    <p class="note">Por segurança a senha fica guardada de forma criptografada e não pode ser exibida, nem por este site. Se esquecer, use “Esqueci minha senha” na tela de entrada. Você também pode criar uma nova aqui:</p>
+
+    <form id="passForm" class="inl" autocomplete="off">
+      <label class="f"><span>Nova senha</span>
+        <span class="pw"><input id="newPass" type="password" autocomplete="new-password" placeholder="mínimo 6 caracteres"><button type="button" id="showPass">Mostrar</button></span></label>
+      <button class="primary" type="submit">Salvar senha</button>
+    </form>
+
+    <div id="mailBox">
+      <form id="mailForm" class="inl" autocomplete="off" novalidate>
+        <label class="f"><span>E-mail para recuperar a senha</span><input id="newMail" type="email" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false" maxlength="120" placeholder="voce@exemplo.com"></label>
+        <button class="primary" type="submit">Salvar e-mail</button>
+      </form>
+    </div>
+
+    <p id="pMsg" role="status" class="err"></p>
+    <button type="button" id="profOut" class="danger outbtn"><svg class="ic"><use href="#i-out"/></svg>Sair da conta</button>
+  </div>
 </div>
 
 <div id="print" aria-hidden="true"></div>

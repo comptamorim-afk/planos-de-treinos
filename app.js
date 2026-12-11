@@ -10,14 +10,37 @@ const CFG=window.GK_CONFIG||{};
 const REMOTE=!!(CFG.SUPABASE_URL&&CFG.SUPABASE_ANON_KEY&&window.supabase);
 const mail=u=>u.toLowerCase()+'@goleiros.app';
 const okUser=u=>/^[a-zA-Z0-9_]{3,20}$/.test(u);
+const okMail=e=>e.length<=120&&/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e);
+/* link de e-mail do Supabase: "criar nova senha" (type=recovery) ou link vencido (error=...) */
+const LINK=location.hash+location.search,RECOVERY=/[#&?]type=recovery/.test(LINK),LINKERR=/[#&?](error_code|error)=/.test(LINK);
+/* foto de perfil: JPEG pequeno em base64 (o servidor confere o mesmo formato e tamanho) */
+const okAvatar=v=>typeof v==='string'&&v.length<60000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(v)?v:'';
 
-const remote=(()=>{let sb;return{
+const remote=(()=>{let sb,uid0;
+ const mailOf=u=>/@goleiros\.app$/i.test(u.email||'')?'':String(u.email||'');
+ /* nome e foto vêm do perfil guardado no servidor; se o banco ainda não foi atualizado, usa o nome do cadastro */
+ async function perfil(u){
+  try{const get=()=>sb.from('perfis').select('nome,avatar').eq('owner',u.id).maybeSingle();let r=await get();
+   if(!r.error&&!r.data){await sb.from('perfis').insert({owner:u.id});r=await get()}
+   if(!r.error&&r.data)return{name:String(r.data.nome||'').slice(0,20),avatar:okAvatar(r.data.avatar)}}catch{}
+  return{name:String(u.user_metadata?.username||(u.email||'').split('@')[0]).slice(0,20),avatar:''}}
+ const who=async u=>{uid0=u.id;return{id:u.id,email:mailOf(u),...await perfil(u)}};
+ return{
  init(){sb=window.supabase.createClient(CFG.SUPABASE_URL,CFG.SUPABASE_ANON_KEY)},
- async user(){const{data}=await sb.auth.getSession();const u=data.session?.user;return u?{id:u.id,name:u.user_metadata?.username||''}:null},
- async signUp(n,p){const{data,error}=await sb.auth.signUp({email:mail(n),password:p,options:{data:{username:n}}});if(error)throw error;
-  if(!data.session)throw new Error('Desligue "Confirm email" no Supabase (Authentication > Providers > Email).');return{id:data.user.id,name:n}},
- async signIn(n,p){const{data,error}=await sb.auth.signInWithPassword({email:mail(n),password:p});if(error)throw error;return{id:data.user.id,name:data.user.user_metadata?.username||n}},
+ async user(){const{data}=await sb.auth.getSession();const u=data.session?.user;return u?who(u):null},
+ async signUp(n,p,email){
+  const{data:free,error:fe}=await sb.rpc('gk_nome_livre',{n});if(!fe&&free===false)throw new Error('already registered');
+  const{data,error}=await sb.auth.signUp({email:email?email.toLowerCase():mail(n),password:p,options:{data:{username:n}}});if(error)throw error;
+  if(!data.session)throw new Error('Desligue "Confirm email" no Supabase (Authentication > Providers > Email).');return who(data.user)},
+ /* quem tem e-mail cadastrado entra com o e-mail; contas sem e-mail continuam entrando com o usuário */
+ async signIn(id,p){const{data,error}=await sb.auth.signInWithPassword({email:id.includes('@')?id.toLowerCase():mail(id),password:p});if(error)throw error;return who(data.user)},
  async signOut(){await sb.auth.signOut()},
+ async saveAvatar(av){const{data,error}=await sb.from('perfis').update({avatar:av||null}).eq('owner',uid0).select('avatar').maybeSingle();
+  if(error)throw error;if(!data)throw new Error('Não foi possível salvar a foto.')},
+ async setPassword(p){const{error}=await sb.auth.updateUser({password:p});if(error)throw error},
+ async setEmail(e){const{error}=await sb.auth.updateUser({email:e.toLowerCase()});if(error)throw error;
+  const{data}=await sb.auth.getUser();return{done:String(data.user?.email||'').toLowerCase()===e.toLowerCase()}},
+ async forgot(e){const{error}=await sb.auth.resetPasswordForEmail(e.toLowerCase(),{redirectTo:location.origin+location.pathname});if(error)throw error},
  /* meus dados (todos) + os 150 itens públicos mais recentes de outros treinadores */
  async list(t,uid){const q=()=>sb.from(t).select('*');
   const[a,b]=await Promise.all([q().eq('owner',uid).order('created_at').limit(1000),
@@ -30,10 +53,14 @@ const remote=(()=>{let sb;return{
 const local=(()=>{const db=()=>ls.get('gk-demo',{users:{},rows:{drills:[],plans:[],keepers:[]},cur:null}),put=v=>ls.set('gk-demo',v);
  const hash=async s=>{try{const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('gk'+s));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}catch{return s}};
  return{init(){},
- async user(){const d=db();return d.cur&&d.users[d.cur]?{id:d.users[d.cur].id,name:d.cur}:null},
- async signUp(n,p){const d=db(),k=n.toLowerCase();if(d.users[k])throw new Error('Esse usuário já existe.');d.users[k]={id:uid(),h:await hash(p),name:n};d.cur=k;put(d);return{id:d.users[k].id,name:n}},
- async signIn(n,p){const d=db(),k=n.toLowerCase(),u=d.users[k];if(!u||u.h!==await hash(p))throw new Error('Usuário ou senha incorretos.');d.cur=k;put(d);return{id:u.id,name:u.name}},
+ async user(){const d=db(),u=d.cur&&d.users[d.cur];return u?{id:u.id,name:u.name||d.cur,avatar:okAvatar(u.av),email:''}:null},
+ async signUp(n,p){const d=db(),k=n.toLowerCase();if(d.users[k])throw new Error('Esse usuário já existe.');d.users[k]={id:uid(),h:await hash(p),name:n};d.cur=k;put(d);return{id:d.users[k].id,name:n,avatar:'',email:''}},
+ async signIn(n,p){const d=db(),k=n.toLowerCase(),u=d.users[k];if(!u||u.h!==await hash(p))throw new Error('Usuário ou senha incorretos.');d.cur=k;put(d);return{id:u.id,name:u.name,avatar:okAvatar(u.av),email:''}},
  async signOut(){const d=db();d.cur=null;put(d)},
+ async saveAvatar(av){const d=db();d.users[d.cur].av=av||'';put(d)},
+ async setPassword(p){const d=db();d.users[d.cur].h=await hash(p);put(d)},
+ async setEmail(){throw new Error('E-mail só funciona com o Supabase configurado.')},
+ async forgot(){throw new Error('Recuperar senha só funciona com o Supabase configurado.')},
  async list(t){const d=db(),me=d.users[d.cur]?.id;return d.rows[t].filter(r=>r.pub||r.owner===me)},
  async save(t,r){const d=db(),u=d.users[d.cur],rows=d.rows[t];let x=r.id&&rows.find(q=>q.id===r.id);
   if(x){if(x.owner!==u.id)throw new Error('Sem permissão.');x.data=r.data;x.pub=t==='keepers'?false:r.pub}
@@ -60,7 +87,8 @@ function cleanKeeper(x){
 const CLEAN={drills:cleanDrill,plans:cleanPlan,keepers:cleanKeeper};
 const norm=(t,r)=>{const d=r&&CLEAN[t](r.data);return d?{...r,id:txt(r.id,60),data:d,owner_name:txt(r.owner_name,40),pub:!!r.pub}:null};
 const store=REMOTE?remote:local;
-const api={init:()=>store.init(),user:()=>store.user(),signUp:(n,p)=>store.signUp(n,p),signIn:(n,p)=>store.signIn(n,p),signOut:()=>store.signOut(),
+const api={init:()=>store.init(),user:()=>store.user(),signUp:(n,p,e)=>store.signUp(n,p,e),signIn:(n,p)=>store.signIn(n,p),signOut:()=>store.signOut(),
+ saveAvatar:a=>store.saveAvatar(a),setPassword:p=>store.setPassword(p),setEmail:e=>store.setEmail(e),forgot:e=>store.forgot(e),
  async list(t,uid){return(await store.list(t,uid)).map(r=>norm(t,r)).filter(Boolean)},
  async save(t,r){const x=norm(t,await store.save(t,r));if(!x)throw new Error('O servidor devolveu um dado inválido.');return x},
  del:(t,id)=>store.del(t,id)};
@@ -295,7 +323,7 @@ function side(){
  const opt=(label,rows)=>rows.length?`<optgroup label="${esc(label)}">${rows.map(r=>`<option value="${esc(r.id)}">${esc(r.data.n)} (${esc(r.data.m)} min)</option>`).join('')}</optgroup>`:'';
  const all=[...drills.values()];
  $('lib').innerHTML=POS.map(g=>opt('Modelos · '+g,Object.values(BUILTIN).filter(r=>r.data.pos===g))).join('')+opt('Meus exercícios',all.filter(mine))+opt('Da comunidade',all.filter(r=>!mine(r)));
- $('list').innerHTML=p.data.items.length?'':'<p class="mute">Treino vazio. Toque em “Editar treino” para adicionar exercícios.</p>';
+ $('list').innerHTML=p.data.items.length||!ed?'':'<p class="mute">Nenhum exercício ainda. Escolha um acima e toque em “Adicionar ao treino”.</p>';
  p.data.items.forEach((it,j)=>{const dr=getDrill(it.d);if(!dr)return;const row=document.createElement('div');row.className=ed?'item ed':'item';
   const name=btn('',()=>{if(!draft)go(it)},null,'nm');name.innerHTML=`<span>${esc(dr.data.n)}</span>`+(ed?'':`<span>${it.m}'</span>`);name.setAttribute('aria-pressed',it.d===id);
   if(ed){
@@ -309,7 +337,14 @@ function side(){
 }
 function show(){
  halt();step=0;const r=getDrill(id),a=+$('age').value;
- if(!r){$('title').textContent='Escolha um exercício';$('goal').textContent='';$('field').innerHTML='';side();return}
+ /* treino sem exercício: mostra o campo vazio com uma orientação, em vez de uma tela em branco */
+ const empty=!r;['info','timerRow','ctl','acts','legendBox'].forEach(i=>$(i).hidden=empty);
+ if(empty){const p=curPlan(),none=!p||!p.data.items.length,M=MODES[overrideMode]||MODES.area,f=$('field');
+  $('title').textContent=none?'Treino vazio':'Escolha um exercício';
+  $('goal').textContent=none?(readOnly()?'Este treino ainda não tem exercícios.':'Adicione exercícios em “Editar treino” ou desenhe o seu em “Novo exercício”.'):'Toque em um exercício da lista.';
+  f.setAttribute('viewBox',M.vb.join(' '));f.setAttribute('aria-label','Campo vazio');f.classList.remove('edit');
+  f.innerHTML=pitch(overrideMode||'area')+`<text x="0" y="${M.vb[1]+M.vb[3]*.42}" text-anchor="middle" font-size="${M.vb[2]/20}" font-weight="700" fill="#fff" opacity=".85" font-family="Barlow,sans-serif">Nenhum exercício aqui ainda</text>`;
+  $('legend').innerHTML='';side();return}
  const x=r.data;$('mode').value=overrideMode||x.field||'area';
  $('title').textContent=x.n;$('goal').textContent=(x.goal?x.goal+' · ':'')+mins+' min';
  $('how').innerHTML=li(x.how);$('tips').innerHTML=li(x.tips);
@@ -465,27 +500,101 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-v]');if(b&
 function setTab(k){document.querySelectorAll('#info [data-tab]').forEach(b=>{const on=b.dataset.tab===k;b.setAttribute('aria-pressed',on);$('tab-'+b.dataset.tab).hidden=!on})}
 $('info').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b)setTab(b.dataset.tab)});
 setTab('how');setPlay(false);
+/* tela de entrada: in = entrar · up = criar conta · forgot = pedir link por e-mail · reset = escolher nova senha */
 let mode='in';
-function authMode(m){mode=m;$('tabIn').setAttribute('aria-pressed',m==='in');$('tabUp').setAttribute('aria-pressed',m==='up');$('authBtn').textContent=m==='in'?'Entrar':'Criar conta';$('pass').autocomplete=m==='in'?'current-password':'new-password';$('authMsg').textContent=''}
+const HINT={in:'Monte treinos, desenhe exercícios e veja o que outros treinadores criaram.',up:'Crie sua conta para salvar seus treinos e compartilhar com outros treinadores.',
+ forgot:'Digite o e-mail da sua conta. Enviaremos um link para você criar uma nova senha.',reset:'Escolha uma nova senha para a sua conta.'};
+function authMode(m){mode=m;const tab=m==='in'||m==='up',E=REMOTE;
+ $('tabIn').setAttribute('aria-pressed',m==='in');$('tabUp').setAttribute('aria-pressed',m==='up');$('seg').hidden=!tab;
+ $('fUser').hidden=!tab;$('fEmail').hidden=!(E&&(m==='up'||m==='forgot'));$('fPass').hidden=!(tab||m==='reset');$('fPass2').hidden=m!=='reset';
+ $('forgotLink').hidden=!(E&&m==='in');$('backLink').hidden=!(m==='forgot');
+ $('fUser').firstElementChild.textContent=m==='up'?'Nome de usuário (3 a 20 letras, números ou _)':E?'Usuário ou e-mail':'Usuário';
+ $('user').placeholder=m==='up'?'ex: prof_carlos':E?'seu usuário ou e-mail':'ex: prof_carlos';$('fEmail').firstElementChild.textContent=m==='forgot'?'E-mail da conta':'E-mail (para recuperar a senha)';$('user').maxLength=m==='up'?20:120;
+ $('fPass').firstElementChild.textContent=m==='reset'?'Nova senha':'Senha';
+ $('authBtn').textContent={in:'Entrar',up:'Criar conta',forgot:'Enviar link',reset:'Salvar nova senha'}[m];
+ $('pass').autocomplete=m==='in'?'current-password':'new-password';$('authHint').textContent=HINT[m];
+ setMsg($('authMsg'),'')}
+function setMsg(el,t,good){el.textContent=t;el.classList.toggle('ok',!!good)}
 $('tabIn').onclick=()=>authMode('in');$('tabUp').onclick=()=>authMode('up');
-$('authForm').onsubmit=async e=>{e.preventDefault();const n=$('user').value.trim(),p=$('pass').value,m=$('authMsg');m.textContent='';
- if(!okUser(n)){m.textContent='Use de 3 a 20 letras, números ou _ (sem espaços).';return}
- if(p.length<6){m.textContent='A senha precisa ter ao menos 6 caracteres.';return}
+$('forgotLink').onclick=()=>authMode('forgot');$('backLink').onclick=()=>authMode('in');
+$('authForm').onsubmit=async e=>{e.preventDefault();const m=$('authMsg'),id=$('user').value.trim(),em=$('email').value.trim(),p=$('pass').value;setMsg(m,'');
+ if(mode==='forgot'){if(!okMail(em)){setMsg(m,'Digite um e-mail válido.');return}
+  $('authBtn').disabled=true;
+  try{await api.forgot(em);setMsg(m,'Pronto! Se esse e-mail tiver uma conta, enviamos um link para criar a nova senha. Veja também a caixa de spam.',true)}
+  catch(x){setMsg(m,friendly(x))}finally{$('authBtn').disabled=false}return}
+ if(mode==='reset'){if(p.length<6){setMsg(m,'A senha precisa ter ao menos 6 caracteres.');return}
+  if(p!==$('pass2').value){setMsg(m,'As duas senhas não são iguais.');return}
+  $('authBtn').disabled=true;
+  try{await api.setPassword(p);$('pass').value=$('pass2').value='';history.replaceState(null,'',location.pathname);toast('Senha alterada');await enter()}
+  catch(x){setMsg(m,friendly(x))}finally{$('authBtn').disabled=false}return}
+ const useMail=REMOTE&&mode==='in'&&id.includes('@');
+ if(useMail?!okMail(id):!okUser(id)){setMsg(m,mode==='in'&&REMOTE?'Digite seu usuário (3 a 20 letras, números ou _) ou seu e-mail.':'Use de 3 a 20 letras, números ou _ (sem espaços).');return}
+ if(mode==='up'&&REMOTE&&!okMail(em)){setMsg(m,'Digite um e-mail válido: é por ele que você recupera a senha.');return}
+ if(p.length<6){setMsg(m,'A senha precisa ter ao menos 6 caracteres.');return}
  $('authBtn').disabled=true;
- try{me=await(mode==='in'?api.signIn(n,p):api.signUp(n,p));$('pass').value='';await enter()}
- catch(x){m.textContent=friendly(x)}
+ try{me=await(mode==='in'?api.signIn(id,p):api.signUp(id,p,REMOTE?em:''));$('pass').value='';await enter()}
+ catch(x){setMsg(m,friendly(x))}
  finally{$('authBtn').disabled=false}};
-$('out').onclick=async()=>{halt();stop();await api.signOut();me=null;draft=null;$('app').hidden=true;$('auth').hidden=false};
+async function logout(){profile(false);halt();stop();try{await api.signOut()}catch{}me=null;draft=null;$('app').hidden=true;$('auth').hidden=false;$('pass').value='';authMode('in')}
+$('out').onclick=logout;$('profOut').onclick=logout;
 /* traduz erros técnicos em algo que o treinador consegue resolver */
 function friendly(e){const m=String(e?.message||e);
  if(/does not exist|schema cache|PGRST20|42P01/i.test(m))return'O banco ainda não foi preparado. Rode o arquivo supabase.sql no Supabase (veja o README).';
- if(/Invalid login/i.test(m))return'Usuário ou senha incorretos.';
- if(/already (registered|exists)/i.test(m))return'Esse usuário já existe.';
- if(/rate limit|too many/i.test(m))return'Muitas tentativas seguidas. Espere um minuto e tente de novo.';
+ if(/Invalid login/i.test(m))return'Usuário/e-mail ou senha incorretos. Se você cadastrou um e-mail, entre com ele em vez do usuário.';
+ if(/already (registered|exists)|database error saving new user|duplicate key/i.test(m))return'Esse usuário ou e-mail já tem conta. Escolha outro nome ou use “Entrar” (ou “Esqueci minha senha”).';
+ if(/rate limit|too many|security purposes/i.test(m))return'Muitas tentativas seguidas. Espere um minuto e tente de novo.';
+ if(/same password|different from the old/i.test(m))return'A nova senha precisa ser diferente da atual.';
+ if(/password.*(at least|should be)|weak/i.test(m))return'Essa senha é fraca demais. Use ao menos 6 caracteres, de preferência misturando letras e números.';
+ if(/invalid email|email address.*invalid|unable to validate email/i.test(m))return'Esse e-mail não parece válido.';
+ if(/sending.*email|error sending|smtp/i.test(m))return'O Supabase não conseguiu enviar o e-mail. Configure um servidor de e-mail (SMTP) no painel do Supabase (veja o README).';
  if(/failed to fetch|networkerror|load failed/i.test(m))return'Sem conexão com o servidor. Verifique a internet e tente de novo.';
  return m}
+
+/* ============ PERFIL (bolinha no topo) ============ */
+function paintAv(el){el.textContent='';const a=okAvatar(me?.avatar);
+ if(a){const i=new Image();i.alt='';i.src=a;el.append(i)}else el.textContent=(me?.name||'?')[0].toUpperCase()}
+let profFrom=null;
+function fillProfile(){paintAv($('avBig'));$('pNome').textContent='@'+me.name;
+ $('mailBox').hidden=!REMOTE;$('pMail').textContent=me.email||'Nenhum e-mail cadastrado';$('newMail').value='';
+ $('fotoDel').hidden=!okAvatar(me.avatar);$('newPass').value='';$('newPass').type='password';$('showPass').textContent='Mostrar';
+ setMsg($('pMsg'),'')}
+function profile(on){const p=$('prof');if(!on){if(p.hidden)return;p.hidden=true;document.body.classList.remove('modal');profFrom?.focus?.();return}
+ if(!me)return;profFrom=document.activeElement;fillProfile();p.hidden=false;document.body.classList.add('modal');$('profX').focus()}
+$('av').onclick=()=>profile(true);$('profX').onclick=()=>profile(false);
+$('prof').addEventListener('click',e=>{if(e.target===$('prof'))profile(false)});
+document.addEventListener('keydown',e=>{const p=$('prof');if(p.hidden)return;
+ if(e.key==='Escape'){profile(false);return}
+ if(e.key==='Tab'){const f=[...p.querySelectorAll('button,input,summary')].filter(x=>!x.disabled&&x.type!=='file'&&x.offsetParent!==null);
+  if(!f.length)return;const a=f[0],z=f[f.length-1];
+  if(e.shiftKey&&document.activeElement===a){e.preventDefault();z.focus()}else if(!e.shiftKey&&document.activeElement===z){e.preventDefault();a.focus()}}});
+/* foto: recorta o centro em quadrado, reduz para 192 px e salva como JPEG leve */
+function shrink(file){return new Promise((res,rej)=>{
+ if(!/^image\//.test(file.type)||file.size>20e6)return rej(new Error('Escolha uma foto (imagem) de até 20 MB.'));
+ const r=new FileReader();r.onerror=()=>rej(new Error('Não consegui ler esse arquivo.'));
+ r.onload=()=>{const i=new Image();i.onerror=()=>rej(new Error('Não consegui abrir essa imagem. Tente outra foto.'));
+  i.onload=()=>{const S=192,c=document.createElement('canvas');c.width=c.height=S;const x=c.getContext('2d'),m=Math.min(i.width,i.height);
+   if(!m)return rej(new Error('Imagem vazia.'));
+   x.fillStyle='#fff';x.fillRect(0,0,S,S);x.drawImage(i,(i.width-m)/2,(i.height-m)/2,m,m,0,0,S,S);
+   for(const q of[.85,.7,.55,.4]){const u=c.toDataURL('image/jpeg',q);if(okAvatar(u))return res(u)}rej(new Error('Foto complexa demais. Tente outra.'))};
+  i.src=r.result};r.readAsDataURL(file)})}
+$('foto').onclick=()=>$('fotoIn').click();
+$('fotoIn').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;setMsg($('pMsg'),'Enviando foto…',true);
+ try{const av=await shrink(f);await api.saveAvatar(av);me.avatar=av;paintAv($('av'));paintAv($('avBig'));$('fotoDel').hidden=false;setMsg($('pMsg'),'Foto atualizada.',true)}
+ catch(x){setMsg($('pMsg'),friendly(x))}};
+$('fotoDel').onclick=async()=>{try{await api.saveAvatar(null);me.avatar='';paintAv($('av'));paintAv($('avBig'));$('fotoDel').hidden=true;setMsg($('pMsg'),'Foto removida.',true)}catch(x){setMsg($('pMsg'),friendly(x))}};
+$('showPass').onclick=()=>{const show=$('newPass').type==='password';$('newPass').type=show?'text':'password';$('showPass').textContent=show?'Ocultar':'Mostrar'};
+$('passForm').onsubmit=async e=>{e.preventDefault();const p=$('newPass').value;
+ if(p.length<6){setMsg($('pMsg'),'A senha precisa ter ao menos 6 caracteres.');return}
+ try{await api.setPassword(p);$('newPass').value='';setMsg($('pMsg'),'Senha alterada.',true)}catch(x){setMsg($('pMsg'),friendly(x))}};
+$('mailForm').onsubmit=async e=>{e.preventDefault();const v=$('newMail').value.trim();
+ if(!okMail(v)){setMsg($('pMsg'),'Digite um e-mail válido.');return}
+ try{const r=await api.setEmail(v);
+  if(r.done){me.email=v.toLowerCase();fillProfile();setMsg($('pMsg'),'E-mail salvo. Daqui em diante, entre com ele.',true)}
+  else setMsg($('pMsg'),'Enviamos um link de confirmação para '+v+'. Abra o e-mail e confirme; depois disso, entre com o e-mail.',true)}
+ catch(x){setMsg($('pMsg'),friendly(x))}};
+
 async function enter(){
- $('auth').hidden=true;$('app').hidden=false;$('me').textContent='@'+me.name;$('av').textContent=(me.name||'?')[0].toUpperCase();
+ $('auth').hidden=true;$('app').hidden=false;$('me').textContent='@'+me.name;paintAv($('av'));
  try{
   const [D,P,K]=await Promise.all([api.list('drills',me.id),api.list('plans',me.id),api.list('keepers',me.id)]);
   drills=new Map(D.map(r=>[r.id,r]));allPlans=P;plans=P.filter(mine);keepers=K.filter(mine);
@@ -502,7 +611,10 @@ async function refreshCommunity(){
   D.forEach(r=>{if(!mine(r)||!drills.has(r.id))drills.set(r.id,r)});allPlans=[...plans,...P.filter(p=>!mine(p))]}
  catch(e){toast('Não atualizou a comunidade: '+friendly(e))}}
 (async()=>{
- api.init();$('demo').hidden=REMOTE;
+ api.init();$('demo').hidden=REMOTE;authMode('in');
  try{me=await api.user()}catch{me=null}
- if(me)try{await enter()}catch(e){$('authMsg').textContent='Não foi possível carregar: '+friendly(e)}else $('auth').hidden=false;
+ /* veio de um link do e-mail: "criar nova senha" ou link vencido */
+ if(REMOTE&&(RECOVERY||LINKERR)){$('auth').hidden=false;history.replaceState(null,'',location.pathname);
+  if(RECOVERY&&me)authMode('reset');else setMsg($('authMsg'),'Esse link venceu ou já foi usado. Toque em “Esqueci minha senha” para receber outro.');return}
+ if(me)try{await enter()}catch(e){setMsg($('authMsg'),'Não foi possível carregar: '+friendly(e))}else $('auth').hidden=false;
 })();
