@@ -5,23 +5,52 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Planos de Treinos</title>
 <meta name="description" content="Monte planos de treino para todas as posições, desenhe exercícios no campo e compartilhe com outros treinadores.">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<!-- Segurança: só carrega scripts deste site e do CDN do Supabase, e só conversa com o Supabase.
+     Se um dia usar domínio próprio no Supabase, acrescente-o em connect-src. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src https://*.supabase.co wss://*.supabase.co; manifest-src 'self'; base-uri 'none'; form-action 'self'">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f1f4ef" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e1511" media="(prefers-color-scheme: dark)">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Treinos">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Planos de Treinos">
+<meta property="og:description" content="Monte planos de treino, desenhe exercícios no campo e compartilhe com outros treinadores.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
+<!-- ícones (um só desenho para o site todo; não depende de emoji do sistema) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-train" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2.5"/><path d="M9 3.5h6V7H9zM8 12h8M8 16h5"/></symbol>
+  <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17.2" cy="9.5" r="2.5"/><path d="M16.5 14.3c2.6.2 4.5 2.4 4.5 5"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M5 20V11M12 20V4M19 20v-6"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-print" viewBox="0 0 24 24"><path d="M7 9V3.5h10V9M7 17H4.5v-8h15v8H17M7 14h10v6.5H7z"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></symbol>
+  <symbol id="i-out" viewBox="0 0 24 24"><path d="M10 17l5-5-5-5M15 12H4M13 4h6.5v16H13"/></symbol>
+</defs></svg>
+
 <!-- LOGIN -->
 <div id="auth" class="authwrap" hidden>
   <form id="authForm" class="card auth" autocomplete="on">
-    <h1>Planos<br>de Treinos</h1>
-    <p class="mute">Entre para montar treinos, desenhar exercícios e ver o que outros treinadores criaram.</p>
-    <div class="seg" role="tablist">
+    <div class="brand"><img src="icon.svg" alt="" width="52" height="52"><h1>Planos<br>de Treinos</h1></div>
+    <p class="mute">Monte treinos, desenhe exercícios e veja o que outros treinadores criaram.</p>
+    <div class="seg" role="group" aria-label="Entrar ou criar conta">
       <button type="button" id="tabIn" aria-pressed="true">Entrar</button>
       <button type="button" id="tabUp" aria-pressed="false">Criar conta</button>
     </div>
-    <label class="f">Usuário<input id="user" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="20" required placeholder="ex: prof_carlos"></label>
+    <label class="f">Usuário<input id="user" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="20" required placeholder="ex: prof_carlos"></label>
     <label class="f">Senha<input id="pass" type="password" autocomplete="current-password" minlength="6" required placeholder="mínimo 6 caracteres"></label>
-    <button class="primary" id="authBtn">Entrar</button>
+    <button class="primary big" id="authBtn">Entrar</button>
     <p id="authMsg" role="alert" class="err"></p>
     <p id="demo" class="note" hidden>Modo demonstração: as contas ficam só neste navegador. Para contas reais e treinos compartilhados, configure o Supabase em <code>config.js</code> (veja o README).</p>
   </form>
@@ -31,13 +60,14 @@
 <div id="app" hidden>
 <header class="top">
   <div class="topin">
-    <strong class="logo">Planos de Treinos</strong>
-    <nav class="tabs" id="nav">
+    <strong class="logo"><img src="icon.svg" alt="" width="30" height="30"><span>Planos de Treinos</span></strong>
+    <nav class="tabs" id="nav" aria-label="Seções">
       <button data-v="treinar" aria-pressed="true">Treinar</button>
       <button data-v="comunidade" aria-pressed="false">Comunidade</button>
       <button data-v="goleiros" aria-pressed="false">Meus atletas</button>
     </nav>
-    <div class="who"><span id="me"></span><button id="out">Sair</button></div>
+    <div class="who"><span class="av" id="av" aria-hidden="true"></span><span id="me"></span>
+      <button id="out" class="ghost" aria-label="Sair"><svg class="ic"><use href="#i-out"/></svg><span class="lbl">Sair</span></button></div>
   </div>
 </header>
 
@@ -47,49 +77,40 @@
 <!-- TREINAR -->
 <section id="v-treinar">
   <div id="banner" class="banner" hidden></div>
-  <div class="row bar">
-    <div class="row" id="sessions"></div>
-    <button id="newS">+ Novo treino</button>
-    <label class="row">Categoria
-      <select id="age"><option value="0">Sub-9</option><option value="1" selected>Sub-11 / Sub-13</option><option value="2">Sub-15 ou mais</option></select></label>
-  </div>
-  <p class="card note" id="ageNote"></p>
+  <div class="bar"><div id="sessions"></div><button id="newS"><svg class="ic"><use href="#i-plus"/></svg>Novo treino</button></div>
 
   <div class="grid">
-    <aside class="card">
-      <h2 id="sName"></h2>
-      <p class="mute" id="sMeta"></p>
-      <div class="row" id="planBtns" style="margin-top:8px">
-        <button id="editS" aria-pressed="false">Montar / editar treino</button>
+    <aside class="card side">
+      <div class="sidehead">
+        <div style="min-width:0"><h2 id="sName"></h2><p class="mute" id="sMeta"></p></div>
+        <div class="row" id="planBtns"><button id="editS" class="ghost" aria-pressed="false">Editar treino</button></div>
       </div>
       <div id="tools" hidden>
         <label class="f">Nome do treino<input id="rename" maxlength="50"></label>
         <label class="chk"><input type="checkbox" id="pubS"> Visível para outros treinadores</label>
         <label class="f">Adicionar exercício<select id="lib"></select></label>
-        <div class="row"><button id="addEx">Adicionar ao treino</button><button id="delS">Excluir treino</button></div>
+        <div class="row" style="margin-top:12px"><button id="addEx" class="primary">Adicionar ao treino</button><button id="delS" class="ghost danger">Excluir treino</button></div>
       </div>
       <div id="list"></div>
-      <div class="row" style="margin-top:14px"><button id="newD" class="primary">+ Desenhar exercício</button></div>
+      <div class="row actions"><button id="newD" class="ghost"><svg class="ic"><use href="#i-plus"/></svg>Novo exercício</button><button id="printS" class="ghost"><svg class="ic"><use href="#i-print"/></svg>Imprimir</button></div>
     </aside>
 
     <section class="card stage">
-      <div class="row between">
-        <div style="min-width:0"><h2 id="title"></h2><p class="mute" id="goal"></p></div>
-        <div class="row" id="ctl">
-          <button id="play">❚❚ Pausar</button>
-          <select id="speed" aria-label="Velocidade"><option value="0.5">Lento</option><option value="1" selected>Normal</option><option value="1.8">Rápido</option></select>
-          <select id="mode" aria-label="Parte do campo"><option value="area">Área</option><option value="meio">Meio campo</option><option value="campo">Campo inteiro</option></select>
-          <button id="copy">Copiar e editar</button><button id="delD" hidden>Excluir exercício</button>
-        </div>
-      </div>
+      <div class="stagehead"><h2 id="title"></h2><p class="mute" id="goal"></p></div>
       <svg id="field" role="img"></svg>
-      <div class="legend" id="legend"></div>
+      <div class="row ctl" id="ctl">
+        <button id="play" class="primary" aria-label="Pausar"><svg class="ic"><use href="#i-pause"/></svg><span class="lbl">Pausar</span></button>
+        <select id="speed" aria-label="Velocidade"><option value="0.5">Lento</option><option value="1" selected>Normal</option><option value="1.8">Rápido</option></select>
+        <select id="mode" aria-label="Parte do campo"><option value="area">Área</option><option value="meio">Meio campo</option><option value="campo">Campo inteiro</option></select>
+      </div>
+      <details class="legendbox" id="legendBox"><summary>Legenda</summary><div class="legend" id="legend"></div></details>
 
       <!-- EDITOR -->
       <div id="editor" hidden>
-        <div class="tip">Arraste as peças. Com uma peça selecionada, arraste a <b>bolinha branca</b> para girar e o <b>losango</b> para fazer curva. Use <b>+ Passo</b> para criar o próximo movimento.</div>
+        <details class="tipbox"><summary>Como usar o editor</summary>
+          <div class="tip">Arraste as peças. Com uma peça selecionada, arraste a <b>bolinha branca</b> para girar e o <b>losango</b> para fazer curva. Use <b>+ Passo</b> para criar o próximo movimento.</div></details>
         <div class="row"><b>Passos</b><span class="row" id="steps"></span>
-          <button id="addStep">+ Passo</button><button id="delStep">Apagar passo</button><button id="preview">▶ Ver animação</button></div>
+          <button id="addStep">+ Passo</button><button id="delStep" class="ghost danger">Apagar passo</button><button id="preview"><svg class="ic"><use href="#i-play"/></svg>Ver animação</button></div>
         <div class="row"><b>Colocar</b><span class="row" id="pieces"></span></div>
         <div class="row sel" id="selBar">
           <b id="selName">Nenhuma peça</b>
@@ -97,57 +118,77 @@
           <button id="rotR" aria-label="Girar 45 graus para a direita">⟳ 45°</button>
           <button id="curve">Fazer curva</button>
           <button id="straight">Linha reta</button>
-          <button id="delP">Remover peça</button>
+          <button id="delP" class="ghost danger">Remover peça</button>
           <button id="undo">Desfazer</button>
         </div>
         <div class="formgrid">
           <label class="f">Nome do exercício<input id="eName" maxlength="50"></label>
-          <label class="f">Duração (min)<input id="eMin" type="number" min="1" max="90"></label>
+          <label class="f">Duração (min)<input id="eMin" type="number" inputmode="numeric" min="1" max="90"></label>
           <label class="f">Campo<select id="eField"><option value="area">Área</option><option value="meio">Meio campo</option><option value="campo">Campo inteiro</option></select></label>
           <label class="f wide">Objetivo<input id="eGoal" maxlength="140"></label>
-          <label class="f">Como fazer (um por linha)<textarea id="eHow" rows="4"></textarea></label>
-          <label class="f">O que corrigir (um por linha)<textarea id="eTips" rows="4"></textarea></label>
+          <label class="f">Como fazer (um por linha)<textarea id="eHow" rows="4" maxlength="4000"></textarea></label>
+          <label class="f">O que corrigir (um por linha)<textarea id="eTips" rows="4" maxlength="4000"></textarea></label>
           <label class="f">Material<input id="eMat" maxlength="100"></label>
           <label class="chk"><input type="checkbox" id="ePub" checked> Visível para outros treinadores</label>
         </div>
         <div class="row"><button class="primary" id="save">Salvar exercício</button><button id="cancel">Cancelar</button><span id="msg" role="status" class="err"></span></div>
       </div>
 
-      <div class="row" id="timerRow"><span id="clock"></span><button id="timer">Iniciar cronômetro</button><button id="reset">Zerar</button></div>
-      <div class="info" id="info">
-        <div><h3>Como fazer</h3><ol id="how"></ol></div>
-        <div><h3>O que corrigir</h3><ul id="tips"></ul></div>
-        <div><h3>Carga e material</h3><p id="load"></p><p class="mute" id="mat"></p><p class="mute" id="author"></p></div>
+      <div class="timer" id="timerRow"><span id="clock"></span><div class="row"><button id="timer" class="primary">Iniciar</button><button id="reset" class="ghost">Zerar</button></div></div>
+
+      <div id="info">
+        <div class="seg3" role="group" aria-label="Detalhes do exercício">
+          <button data-tab="how" aria-pressed="true">Como fazer</button>
+          <button data-tab="tips" aria-pressed="false">Corrigir</button>
+          <button data-tab="mat" aria-pressed="false">Material</button>
+        </div>
+        <div class="panel" id="tab-how"><ol id="how"></ol></div>
+        <div class="panel" id="tab-tips" hidden><ul id="tips"></ul></div>
+        <div class="panel" id="tab-mat" hidden>
+          <p><b id="load"></b></p><p class="mute" id="mat"></p><p class="mute" id="author"></p>
+          <label class="f">Categoria
+            <select id="age"><option value="0">Sub-9</option><option value="1" selected>Sub-11 / Sub-13</option><option value="2">Sub-15 ou mais</option></select></label>
+          <p class="note" id="ageNote"></p>
+        </div>
       </div>
+
+      <div class="row" id="acts"><button id="copy" class="ghost">Copiar e editar</button><button id="delD" class="ghost danger" hidden>Excluir exercício</button></div>
     </section>
   </div>
 
-  <section class="card"><h2>Ciclo de 4 semanas</h2>
-    <div class="scroll"><table><tr><th>Semana</th><th>Foco</th><th>Como progredir</th></tr>
-    <tr><td>1</td><td>Postura e pegada</td><td>Ritmo lento, correção individual</td></tr>
-    <tr><td>2</td><td>Deslocamento e queda</td><td>Juntar passada lateral com defesa</td></tr>
-    <tr><td>3</td><td>Posicionamento e 1x1</td><td>Chutes de ângulos variados</td></tr>
-    <tr><td>4</td><td>Situações de jogo</td><td>Decisão rápida e reavaliação dos atletas</td></tr></table></div>
-  </section>
+  <details class="card cycle"><summary>Ciclo de 4 semanas</summary>
+    <label class="f">Para
+      <select id="cycleSel"><option value="g">Goleiros</option><option value="l">Jogadores de linha</option></select></label>
+    <div class="scroll"><table id="cycle"></table></div>
+  </details>
 </section>
 
 <!-- COMUNIDADE -->
 <section id="v-comunidade" hidden>
   <div class="card"><h2>Comunidade</h2><p class="mute">Treinos e exercícios que outros treinadores deixaram visíveis. Copie para a sua conta e adapte.</p>
-    <div class="row" style="margin-top:10px"><input id="q" placeholder="Buscar por nome ou treinador" aria-label="Buscar" style="flex:1;min-width:200px"></div></div>
+    <div class="row" style="margin-top:12px"><input id="q" type="search" placeholder="Buscar por nome ou treinador" aria-label="Buscar" style="flex:1;min-width:200px"></div></div>
   <h3 class="sec">Treinos</h3><div class="cards" id="comPlans"></div>
   <h3 class="sec">Exercícios</h3><div class="cards" id="comDrills"></div>
 </section>
 
-<!-- GOLEIROS -->
+<!-- ATLETAS -->
 <section id="v-goleiros" hidden>
   <div class="card"><h2>Meus atletas</h2>
     <p class="mute">Notas de 1 a 5. Só você vê esta lista.</p>
-    <form class="row" id="add" style="margin-top:10px"><input id="name" placeholder="Nome do atleta" maxlength="40" aria-label="Nome do atleta"><button class="primary">Adicionar</button></form>
+    <form class="row" id="add" style="margin-top:12px"><input id="name" placeholder="Nome do atleta" maxlength="40" aria-label="Nome do atleta" style="flex:1;min-width:160px">
+      <select id="ktype" aria-label="Tipo de atleta"><option value="g">Goleiro</option><option value="l">Jogador de linha</option></select><button class="primary">Adicionar</button></form>
     <div class="scroll"><table id="eval"></table></div></div>
 </section>
 </main>
+
+<nav class="bnav" id="nav2" aria-label="Seções">
+  <button data-v="treinar" aria-pressed="true"><svg class="ic"><use href="#i-train"/></svg><span>Treinar</span></button>
+  <button data-v="comunidade" aria-pressed="false"><svg class="ic"><use href="#i-people"/></svg><span>Comunidade</span></button>
+  <button data-v="goleiros" aria-pressed="false"><svg class="ic"><use href="#i-chart"/></svg><span>Atletas</span></button>
+</nav>
 </div>
+
+<div id="print" aria-hidden="true"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="config.js"></script>

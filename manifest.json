@@ -1,0 +1,14 @@
+{
+  "name": "Planos de Treinos",
+  "short_name": "Treinos",
+  "description": "Monte planos de treino, desenhe exercícios no campo e compartilhe com outros treinadores.",
+  "lang": "pt-BR",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "background_color": "#0f1612",
+  "theme_color": "#14663c",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

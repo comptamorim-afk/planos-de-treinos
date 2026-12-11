@@ -18,7 +18,11 @@ const remote=(()=>{let sb;return{
   if(!data.session)throw new Error('Desligue "Confirm email" no Supabase (Authentication > Providers > Email).');return{id:data.user.id,name:n}},
  async signIn(n,p){const{data,error}=await sb.auth.signInWithPassword({email:mail(n),password:p});if(error)throw error;return{id:data.user.id,name:data.user.user_metadata?.username||n}},
  async signOut(){await sb.auth.signOut()},
- async list(t){const{data,error}=await sb.from(t).select('*').order('created_at');if(error)throw error;return data},
+ /* meus dados (todos) + os 150 itens públicos mais recentes de outros treinadores */
+ async list(t,uid){const q=()=>sb.from(t).select('*');
+  const[a,b]=await Promise.all([q().eq('owner',uid).order('created_at').limit(1000),
+   t==='keepers'?{data:[]}:q().eq('pub',true).neq('owner',uid).order('created_at',{ascending:false}).limit(150)]);
+  if(a.error)throw a.error;if(b.error)throw b.error;return[...a.data,...b.data]},
  async save(t,r){const q=r.id?sb.from(t).update({data:r.data,pub:r.pub}).eq('id',r.id):sb.from(t).insert({data:r.data,pub:r.pub});
   const{data,error}=await q.select().single();if(error)throw error;return data},
  async del(t,id){const{error}=await sb.from(t).delete().eq('id',id);if(error)throw error}}})();
@@ -35,7 +39,31 @@ const local=(()=>{const db=()=>ls.get('gk-demo',{users:{},rows:{drills:[],plans:
   if(x){if(x.owner!==u.id)throw new Error('Sem permissão.');x.data=r.data;x.pub=t==='keepers'?false:r.pub}
   else{x={id:uid(),owner:u.id,owner_name:u.name,data:r.data,pub:t==='keepers'?false:r.pub,created_at:Date.now()};rows.push(x)}put(d);return x},
  async del(t,id){const d=db(),u=d.users[d.cur];d.rows[t]=d.rows[t].filter(r=>!(r.id===id&&r.owner===u.id));put(d)}}})();
-const api=REMOTE?remote:local;
+/* Tudo que vem do banco passa por aqui antes de tocar a tela: qualquer usuário pode gravar
+   JSON arbitrário pela API pública, então números, textos e tipos de peça são revalidados. */
+const txt=(v,n)=>String(v??'').slice(0,n);
+const num=(v,d=0,lo=-1e3,hi=1e3)=>{v=+v;return Number.isFinite(v)?Math.min(hi,Math.max(lo,v)):d};
+const txts=(a,n,m)=>Array.isArray(a)?a.slice(0,m).map(t=>txt(t,n)):[];
+function cleanDrill(x){
+ if(!x||typeof x!=='object'||!Array.isArray(x.pieces))return null;
+ const pieces=x.pieces.slice(0,60).filter(q=>q&&Object.hasOwn(KINDS,q.k)&&Array.isArray(q.pts)&&q.pts.length).map(q=>({k:q.k,
+  pts:q.pts.slice(0,14).map(p=>({x:num(p?.x),y:num(p?.y),a:num(p?.a,0,0,360),cx:p?.cx==null?null:num(p.cx),cy:p?.cx==null?null:num(p.cy)}))}));
+ return{n:txt(x.n,50),m:Math.round(num(x.m,10,1,90)),goal:txt(x.goal,140),how:txts(x.how,400,20),tips:txts(x.tips,400,20),mat:txt(x.mat,100),
+  load:x.load?txt(x.load,80):'',pos:POS.includes(x.pos)?x.pos:'',field:Object.hasOwn(MODES,x.field)?x.field:'area',pieces}}
+function cleanPlan(x){
+ if(!x||typeof x!=='object')return null;
+ return{name:txt(x.name,50)||'Treino',items:(Array.isArray(x.items)?x.items:[]).slice(0,40).filter(i=>i&&typeof i.d==='string')
+  .map(i=>({u:txt(i.u,30)||uid(),d:txt(i.d,60),m:Math.round(num(i.m,10,1,90))}))}}
+function cleanKeeper(x){
+ if(!x||typeof x!=='object')return null;
+ return{n:txt(x.n,40),t:x.t==='l'?'l':'g',s:Array.isArray(x.s)?x.s.slice(0,5).map(v=>{v=Math.round(+v);return v>=1&&v<=5?String(v):''}):[]}}
+const CLEAN={drills:cleanDrill,plans:cleanPlan,keepers:cleanKeeper};
+const norm=(t,r)=>{const d=r&&CLEAN[t](r.data);return d?{...r,id:txt(r.id,60),data:d,owner_name:txt(r.owner_name,40),pub:!!r.pub}:null};
+const store=REMOTE?remote:local;
+const api={init:()=>store.init(),user:()=>store.user(),signUp:(n,p)=>store.signUp(n,p),signIn:(n,p)=>store.signIn(n,p),signOut:()=>store.signOut(),
+ async list(t,uid){return(await store.list(t,uid)).map(r=>norm(t,r)).filter(Boolean)},
+ async save(t,r){const x=norm(t,await store.save(t,r));if(!x)throw new Error('O servidor devolveu um dado inválido.');return x},
+ del:(t,id)=>store.del(t,id)};
 
 /* ============ CAMPO E PEÇAS ============ */
 /* coordenadas em metros: x=0 no centro do campo, y=0 na linha de fundo do gol de baixo, 105 = outro gol.
@@ -111,10 +139,66 @@ function convert(x){
   if(!isMoving(k))return{k,pts:[pt(p[0][0],p[0][1])]};
   const lin=Array.from({length:L},(_,i)=>{const f=L>1?i/(L-1)*(p.length-1):0,j=Math.min(p.length-2,Math.floor(f));return p.length<2?p[0]:[lerp(p[j][0],p[j+1][0],f-j),lerp(p[j][1],p[j+1][1],f-j)]});
   return{k,pts:lin.map(q=>pt(Math.round(q[0]*10)/10,Math.round(q[1]*10)/10,NEW_ANGLE[k]||0))}});
- return{n:x.n,m:x.m,goal:x.goal,how:x.how,tips:x.tips,mat:x.mat,field:'area',pieces};
+ return{n:x.n,m:x.m,goal:x.goal,how:x.how,tips:x.tips,mat:x.mat,field:'area',pos:x.pos||'Goleiro',load:x.load||'',pieces};
 }
+
+/* exercícios para jogadores de linha, escritos passo a passo.
+   fixo = peça parada · mov = caminho (um ponto por passo; o ângulo segue o movimento, ou fica fixo se o 4º argumento for true)
+   follow = posições da bola conduzida junto ao pé do jogador */
+const POS=['Goleiro','Defesa','Meio','Ataque','Geral'];
+const fixo=(k,x,y,a=0)=>({k,pts:[pt(x,y,a)]});
+const mov=(k,path,a0=0,lock=false)=>{let last=a0;return{k,pts:path.map((p,i)=>{
+ if(lock)last=a0;else if(p[2]!=null)last=p[2];else{const nx=path.slice(i+1).find(q=>q[0]!==p[0]||q[1]!==p[1]);if(nx)last=Math.round((Math.atan2(nx[0]-p[0],nx[1]-p[1])*180/Math.PI+360)%360)}
+ return pt(p[0],p[1],last)})}};
+const follow=(path,d=.9)=>{let ux=0,uy=1;return path.map((p,i)=>{const nx=path.slice(i+1).find(q=>q[0]!==p[0]||q[1]!==p[1]);
+ if(nx){const l=Math.hypot(nx[0]-p[0],nx[1]-p[1]);ux=(nx[0]-p[0])/l;uy=(nx[1]-p[1])/l}return[+(p[0]+ux*d).toFixed(1),+(p[1]+uy*d).toFixed(1)]})};
+const slalom=[[-9,12],[-6,13.8],[-3,10.2],[0,13.8],[3,10.2],[6,13.8],[9,12]];
+const tabela=[[-8,19.5],[-8,19.5],[-5,15],[-3,11],[-2,10]];
+const FIELD=[
+['fa',{n:'Condução em slalom',m:10,pos:'Geral',field:'area',goal:'Conduzir a bola com os dois pés, mudando de direção sem perder o controle.',
+ load:'4 a 6 passagens por jogador',mat:'5 cones, 1 bola por jogador',
+ how:['O jogador conduz a bola em zigue-zague, passando por fora de cada cone.','Na primeira passagem use só o pé de fora; na segunda, só o pé de dentro; depois alterne os dois pés.','Ao chegar ao fim, passe para o próximo da fila e volte ao final dela.'],
+ tips:['Cabeça levantada entre os toques.','Bola perto do pé, toques curtos nas curvas.','Só aumente a velocidade quando não perder o controle.'],
+ pieces:[...[-6,-3,0,3,6].map(x=>fixo('c',x,12)),mov('m',slalom),mov('b',follow(slalom))]}],
+['fr',{n:'Rondo 4 contra 2',m:12,pos:'Meio',field:'area',goal:'Trocar passes sob pressão, com o corpo orientado e primeiro toque de qualidade.',
+ load:'3 séries de 3 minutos, com 1 minuto de descanso',mat:'4 cones, 1 bola, coletes de 2 cores',
+ how:['Quatro jogadores ficam nos lados de um quadrado de 10 x 10 m e dois no meio.','Os de fora trocam passes com no máximo dois toques; os do meio tentam roubar a bola.','Quem errar o passe troca de lugar com o jogador do meio que recuperou a bola.'],
+ tips:['Ofereça linha de passe em ângulo, nunca atrás de um marcador.','Primeiro toque já orientado para longe da pressão.','Quem está no meio pressiona em dupla, fechando as linhas de passe.'],
+ pieces:[...[[-5,6],[5,6],[5,16],[-5,16]].map(p=>fixo('c',...p)),fixo('m',0,16,180),fixo('m',5,11,270),fixo('m',0,6,0),fixo('m',-5,11,90),
+  mov('v',[[0,14.2],[3.8,11.8],[1,7.8],[-3.8,10.5],[-1,14.2]],180,true),mov('v',[[-1.5,11.5],[1.5,12.5],[3,9.5],[-1.5,9],[1.5,11]],180,true),
+  mov('b',[[0,15.1],[4.1,11],[0,6.9],[-4.1,11],[0,15.1]])]}],
+['fs',{n:'Saída de bola com a defesa',m:15,pos:'Defesa',field:'meio',goal:'Sair jogando desde o goleiro, escolhendo o passe certo sob pressão.',
+ load:'4 séries de 4 minutos',mat:'6 bolas, coletes para os 2 atacantes',
+ how:['O goleiro inicia com o pé para o zagueiro da esquerda.','O zagueiro toca para o volante, que baixa para receber de frente para o jogo.','O volante inverte para o zagueiro da direita, que acha o lateral subindo pelo corredor.','Dois atacantes pressionam: primeiro só fechando linhas de passe, depois disputando a bola.'],
+ tips:['Zagueiros abertos, dando largura e ângulo de passe ao goleiro.','Peça a bola com o corpo aberto para ver o campo todo.','Primeiro toque já decidindo o próximo passe.','Linha de passe fechada: jogue em profundidade ou volte ao goleiro.'],
+ pieces:[fixo('g',0,3),fixo('z',-9,10),fixo('z',9,10),
+  mov('l',[[-26,14],[-26,16],[-26,20],[-26,24],[-26,26]],0,true),mov('l',[[26,14],[26,14],[26,16],[26,20],[26,26]],0,true),mov('v',[[0,24],[0,24],[0,22],[0,22],[0,26]],0,true),
+  mov('a',[[-4,38],[-4,36],[-6,32],[-2,31],[3,31]],180,true),mov('a',[[5,38],[5,36],[2,32],[4,30],[8,29]],180,true),
+  mov('b',[[0,4.6],[-9,11.6],[0,23.6],[9,11.6],[26,27.6]])]}],
+['fd',{n:'1 contra 1 defensivo',m:12,pos:'Defesa',field:'area',goal:'Controlar a distância, conduzir o atacante para fora e esperar a hora certa de entrar.',
+ load:'2 séries de 5 tentativas por função',mat:'6 bolas, 1 gol com goleiro',
+ how:['O atacante parte com a bola de uns 20 m e tenta chegar ao gol; o defensor sai de frente e recua.','O defensor mantém uma distância de braço e meio e empurra o atacante para o lado.','Só dá o bote quando o atacante toca longe do pé ou vira de costas.','Cada dupla faz 5 tentativas e troca de função.'],
+ tips:['Corpo de lado, pé de trás armado para correr.','Não se jogue no chão: recue e espere o erro.','Conduza o atacante para o lado do pé mais fraco dele.','O goleiro orienta o zagueiro com a voz.'],
+ pieces:[mov('g',[[0,2],[0,2.2],[1,2.4],[2,2.8],[2.5,2.8]],0,true),mov('z',[[1,15.5],[1.5,13.5],[3.5,11.5],[5.5,9.5],[6.5,8]],0,true),
+  mov('a',[[2,19.5],[2,17.5],[5,14.5],[7,12],[8,10]]),mov('b',[[2,18.6],[2,16.6],[5,13.6],[7,11.1],[6.5,8.9]])]}],
+['ft',{n:'Tabela e finalização',m:12,pos:'Ataque',field:'area',goal:'Combinar com o companheiro, passar pelo marcador e finalizar.',
+ mat:'6 bolas, 1 gol com goleiro, 1 marcador (colete)',
+ how:['O meia conduz e toca para o atacante.','O atacante devolve de primeira (parede) e já parte para o espaço.','O meia corre para a bola devolvida, passando pelo marcador, e finaliza.','O atacante segue para o segundo poste, buscando o rebote.'],
+ tips:['Devolva de primeira e na direção da corrida do parceiro.','Quem passa arranca imediatamente depois do passe.','Chute com o pé de apoio firme ao lado da bola, buscando o canto.'],
+ pieces:[mov('g',[[0,2],[0,2],[0,2.4],[-1,2.6],[1.5,2.2]],0,true),mov('z',[[-4,17],[-4,16.5],[-3,15.5],[-2,14],[-2,13]],0,true),
+  mov('a',[[0,15,180],[0,15,180],[2,13],[3,10],[3,8]]),mov('m',tabela),mov('b',[[-8,18.6],[0,14.1],[-5,14.1],[-3,10.1],[1,.8]])]}],
+['fc',{n:'Cruzamento e finalização',m:15,pos:'Ataque',field:'meio',goal:'Levantar a bola na área e atacar o espaço entre goleiro e zagueiros.',
+ load:'3 séries de 6 cruzamentos por lado',mat:'8 bolas, 1 gol com goleiro, coletes para 2 defensores',
+ how:['O lateral conduz pelo corredor até a linha de cruzamento e levanta a bola na área.','Dois atacantes entram na área: um no primeiro poste e outro no segundo.','Goleiro e dois defensores marcam; finalize de primeira.','Depois das bolas de um lado, troque de lado e de função.'],
+ tips:['Cruze rasteiro ou na zona entre goleiro e zagueiros.','Corridas curvas, de fora para dentro, para não ser marcado por trás.','Ataque a bola: nunca espere ela chegar.','Finalize de primeira, sem ajeitar.'],
+ pieces:[mov('g',[[0,2],[0,2.5],[.5,3],[2,3.5],[1,2]],0,true),
+  mov('z',[[-4,19],[-4,18],[-3,15],[-1,12],[-1,10]],0,true),mov('z',[[3,20],[4,18],[5,15],[6,12.5],[5,10.5]],0,true),
+  mov('l',[[26,43],[28,36],[29,28],[29,25],[29,25]]),
+  mov('a',[[-6,26],[-6,22],[-4,16],[-2,12],[0,9]]),mov('a',[[6,28],[6,24],[8,18],[8,13],[6,9]]),
+  mov('b',[[26.2,42.1],[28.1,35.1],[29.1,27.1],[8,13.9],[1,.8]])]}]];
 const BUILTIN={};Object.entries(SEED).forEach(([k,x])=>{BUILTIN['m-'+k]={id:'m-'+k,owner:'modelo',owner_name:'Modelo',pub:true,data:convert(x)}});
-const DEFAULT_PLANS=[['Sessão A · Fundamentos',['aq','pg','dl','qd','vc']],['Sessão B · Posição e decisão',['aq','an','x1','rf','vc']],['Sessão C · Área e saída',['aq','cz','rp','pg','vc']]];
+FIELD.forEach(([k,x])=>{BUILTIN['m-'+k]={id:'m-'+k,owner:'modelo',owner_name:'Modelo',pub:true,data:x}});
+const DEFAULT_PLANS=[['Sessão A · Fundamentos',['aq','pg','dl','qd','vc']],['Sessão B · Posição e decisão',['aq','an','x1','rf','vc']],['Sessão C · Área e saída',['aq','cz','rp','pg','vc']],['Sessão D · Jogadores de linha',['fa','fr','fs','ft','fc']]];
 const AGE=[['2 séries de 6 repetições','Sub-9: priorize brincadeira e confiança. Use bola menor e mais leve, gol reduzido, distâncias cerca de 30% menores e pouca queda em pé.'],
 ['3 séries de 6 repetições','Sub-11 / Sub-13: foco na técnica correta antes da velocidade. Adapte as distâncias ao tamanho do campo e do gol.'],
 ['3 a 4 séries de 8 repetições','Sub-15 ou mais: pode aumentar a força dos chutes, a oposição e a velocidade, mantendo descanso entre séries.']];
@@ -130,15 +214,19 @@ const readOnly=()=>!!foreign;
 const mine=r=>r&&r.owner===me.id;
 
 /* ============ DESENHO ============ */
-function viewBox(d){const m=MODES[draft?draft.field:(overrideMode||d.field||'area')]||MODES.area;return m}
 let overrideMode='';
 function svgFor(d,{edit=false,thumb=false,stepIdx=0}={}){
  const mode=draft&&edit?draft.field:(thumb?(d.field||'area'):(overrideMode||d.field||'area')),M=MODES[mode]||MODES.area,r=Math.max(.6,M.vb[2]/56);
- let s='<defs><marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0 0L10 5L0 10z" fill="context-stroke"/></marker></defs>'+pitch(mode);
- d.pieces.forEach((q,i)=>{
-  if(!isMoving(q.k)||q.pts.length<2||thumb&&false)return;
+ /* uma ponta de seta por cor (context-stroke não funciona no Safari) */
+ /* cores escuras (treinador, volante) ganham um tom mais claro na seta para aparecer no gramado */
+ const cols=new Set(),pre=thumb?'at':'ar',colOf=q=>q.k==='b'?'#fff':{'#222':'#ddd','#143a8f':'#8fb0ff'}[KINDS[q.k].c]||KINDS[q.k].c;
+ let s=pitch(mode);
+ d.pieces.forEach(q=>{
+  if(!isMoving(q.k)||q.pts.length<2)return;
   const still=q.pts.every(p=>p.x===q.pts[0].x&&p.y===q.pts[0].y);if(still)return;
-  s+=`<path d="${pathD(q)}" fill="none" stroke="${q.k==='b'?'#fff':KINDS[q.k].c==='#222'?'#ddd':KINDS[q.k].c}" stroke-width="${r*.2}" opacity=".8" marker-end="url(#ar)" ${q.k==='b'?`stroke-dasharray="${r*.6} ${r*.45}"`:''}/>`});
+  const c=colOf(q);cols.add(c);
+  s+=`<path d="${pathD(q)}" fill="none" stroke="${c}" stroke-width="${r*.2}" opacity=".8" marker-end="url(#${pre}${c.slice(1)})" ${q.k==='b'?`stroke-dasharray="${r*.6} ${r*.45}"`:''}/>`});
+ s='<defs>'+[...cols].map(c=>`<marker id="${pre}${c.slice(1)}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0 0L10 5L0 10z" fill="${c}"/></marker>`).join('')+'</defs>'+s;
  d.pieces.forEach((q,i)=>{const p=q.pts[Math.min(stepIdx,q.pts.length-1)];
   s+=`<g id="p${i}" transform="translate(${p.x} ${-p.y})">${edit&&i===sel?`<circle r="${r*1.7}" fill="none" stroke="#fff" stroke-width="${r*.16}" stroke-dasharray="${r*.4} ${r*.3}"/>`:''}<g id="r${i}" transform="rotate(${p.a})">${shape(q.k,r,i)}</g>${label(q.k,r)}</g>`});
  if(edit&&sel>=0&&d.pieces[sel]){
@@ -158,16 +246,28 @@ function draw(){
 }
 function place(v){const d=draft||getDrill(id).data;d.pieces.forEach((q,i)=>{const p=pos(q,v),g=$('p'+i),rg=$('r'+i);if(g){g.setAttribute('transform',`translate(${p.x} ${-p.y})`);rg.setAttribute('transform',`rotate(${p.a})`)}})}
 function frame(now){const d=draft||getDrill(id).data,dur=Math.max(1,steps(d)-1)*1100/+$('speed').value;u+=(now-last)/dur;last=now;if(u>1+900/dur)u=0;place(Math.min(1,u));raf=requestAnimationFrame(frame)}
-function halt(){cancelAnimationFrame(raf);playing=false;$('play').textContent='▶ Animar';$('preview').textContent='▶ Ver animação'}
-function run(){cancelAnimationFrame(raf);playing=true;u=0;last=performance.now();$('play').textContent=$('preview').textContent='❚❚ Pausar';raf=requestAnimationFrame(frame)}
+/* ícones em SVG: os símbolos ▶ e ❚❚ viram emoji colorido no iPhone */
+const ICON=n=>`<svg class="ic" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+function setPlay(on){$('play').innerHTML=ICON(on?'pause':'play')+`<span class="lbl">${on?'Pausar':'Animar'}</span>`;$('play').setAttribute('aria-label',on?'Pausar animação':'Animar');$('preview').innerHTML=ICON(on?'pause':'play')+(on?'Pausar':'Ver animação')}
+function halt(){cancelAnimationFrame(raf);playing=false;setPlay(false)}
+function run(){cancelAnimationFrame(raf);playing=true;u=0;last=performance.now();setPlay(true);raf=requestAnimationFrame(frame)}
 $('play').onclick=()=>{wantPlay=!playing;playing?halt():run()};
 $('preview').onclick=()=>{if(playing){halt();draw()}else if(steps(draft)>1){draw();run()}else $('msg').textContent='Crie um segundo passo para animar.'};
 
 /* ============ CRONÔMETRO ============ */
 const fmt=s=>String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');
-function stop(){clearInterval(tick);tick=0;$('timer').textContent='Iniciar cronômetro'}
-$('timer').onclick=()=>{if(tick){stop();return}if(!left)left=mins*60;const end=Date.now()+left*1000;$('timer').textContent='Pausar';
- tick=setInterval(()=>{left=Math.max(0,Math.round((end-Date.now())/1000));$('clock').textContent=fmt(left);if(!left){stop();$('timer').textContent='Tempo! Reiniciar'}},250)};
+let ac=null,wl=null;
+const AC=window.AudioContext||window.webkitAudioContext;
+/* mantém a tela acesa enquanto o cronômetro roda (onde o navegador permite) */
+const awake=async on=>{try{if(on){wl=await navigator.wakeLock?.request('screen')}else{await wl?.release();wl=null}}catch{}};
+function beep(){try{ac=ac||new AC();ac.resume();[0,.35,.7].forEach(t=>{const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=880;g.gain.value=.25;o.connect(g);g.connect(ac.destination);o.start(ac.currentTime+t);o.stop(ac.currentTime+t+.2)})}catch{}
+ try{navigator.vibrate?.([300,150,300,150,300])}catch{}}
+function stop(){clearInterval(tick);tick=0;$('timer').textContent='Iniciar';awake(false)}
+$('timer').onclick=()=>{if(tick){stop();return}
+ try{ac=ac||new AC();ac.resume()}catch{} /* o som só é liberado a partir de um toque do usuário */
+ awake(true);if(!left)left=mins*60;const end=Date.now()+left*1000;$('timer').textContent='Pausar';
+ tick=setInterval(()=>{left=Math.max(0,Math.round((end-Date.now())/1000));$('clock').textContent=fmt(left);if(!left){stop();$('timer').textContent='Tempo! Reiniciar';beep()}},250)};
+document.addEventListener('visibilitychange',()=>{if(tick&&document.visibilityState==='visible')awake(true)});
 $('reset').onclick=()=>{stop();left=mins*60;$('clock').textContent=fmt(left)};
 
 /* ============ TREINAR ============ */
@@ -175,7 +275,8 @@ const li=a=>(a||[]).map(t=>`<li>${esc(t)}</li>`).join('');
 const btn=(txt,fn,label,cls)=>{const b=document.createElement('button');b.type='button';b.textContent=txt;b.onclick=fn;if(label)b.setAttribute('aria-label',label);if(cls)b.className=cls;return b};
 function confirmBtn(b,fn){const t=b.textContent;if(b.dataset.ok){delete b.dataset.ok;fn()}else{b.dataset.ok=1;b.textContent='Confirmar?';setTimeout(()=>{if(b.dataset.ok){delete b.dataset.ok;b.textContent=t}},3000)}}
 let saveT={};const later=(k,fn)=>{clearTimeout(saveT[k]);saveT[k]=setTimeout(fn,500)};
-async function savePlan(p){later('p'+p.id,async()=>{try{const r=await api.save('plans',p);Object.assign(p,r)}catch(e){toast('Não salvou o treino: '+e.message)}})}
+/* só copia os campos que o servidor define: copiar r.data apagaria edições feitas enquanto o salvamento estava em andamento */
+async function savePlan(p){later('p'+p.id,async()=>{try{const r=await api.save('plans',p);Object.assign(p,{id:r.id,owner:r.owner,owner_name:r.owner_name,created_at:r.created_at})}catch(e){toast('Não salvou o treino: '+friendly(e))}})}
 
 function side(){
  const ro=readOnly(),p=curPlan();
@@ -189,12 +290,12 @@ function side(){
  const total=p.data.items.reduce((t,i)=>t+i.m,0),n=p.data.items.filter(i=>done[i.u]).length;
  $('sMeta').textContent=`${total} min · ${ro?p.data.items.length+' exercícios':n+' de '+p.data.items.length+' concluídos'}`;
  const ed=editing&&!ro;
- $('editS').textContent=ed?'Concluir montagem':'Montar / editar treino';$('editS').setAttribute('aria-pressed',ed);
+ $('editS').textContent=ed?'Concluir':'Editar treino';$('editS').setAttribute('aria-pressed',ed);$('list').classList.toggle('editing',ed);
  $('tools').hidden=!ed;$('rename').value=p.data.name;$('pubS').checked=p.pub;
- const opt=(label,rows)=>rows.length?`<optgroup label="${label}">${rows.map(r=>`<option value="${esc(r.id)}">${esc(r.data.n)} (${r.data.m} min)</option>`).join('')}</optgroup>`:'';
+ const opt=(label,rows)=>rows.length?`<optgroup label="${esc(label)}">${rows.map(r=>`<option value="${esc(r.id)}">${esc(r.data.n)} (${esc(r.data.m)} min)</option>`).join('')}</optgroup>`:'';
  const all=[...drills.values()];
- $('lib').innerHTML=opt('Modelos',Object.values(BUILTIN))+opt('Meus exercícios',all.filter(mine))+opt('Da comunidade',all.filter(r=>!mine(r)));
- $('list').innerHTML=p.data.items.length?'':'<p class="mute">Treino vazio. Use “Montar / editar treino” para adicionar exercícios.</p>';
+ $('lib').innerHTML=POS.map(g=>opt('Modelos · '+g,Object.values(BUILTIN).filter(r=>r.data.pos===g))).join('')+opt('Meus exercícios',all.filter(mine))+opt('Da comunidade',all.filter(r=>!mine(r)));
+ $('list').innerHTML=p.data.items.length?'':'<p class="mute">Treino vazio. Toque em “Editar treino” para adicionar exercícios.</p>';
  p.data.items.forEach((it,j)=>{const dr=getDrill(it.d);if(!dr)return;const row=document.createElement('div');row.className=ed?'item ed':'item';
   const name=btn('',()=>{if(!draft)go(it)},null,'nm');name.innerHTML=`<span>${esc(dr.data.n)}</span>`+(ed?'':`<span>${it.m}'</span>`);name.setAttribute('aria-pressed',it.d===id);
   if(ed){
@@ -202,7 +303,7 @@ function side(){
    const mv=k=>{if(!p.data.items[k])return;[p.data.items[j],p.data.items[k]]=[p.data.items[k],p.data.items[j]];savePlan(p);side()};
    row.append(name,m,btn('↑',()=>mv(j-1),'Subir','sm'),btn('↓',()=>mv(j+1),'Descer','sm'),btn('✕',()=>{p.data.items.splice(j,1);savePlan(p);side()},'Tirar do treino','sm'));
   }else{
-   if(!ro){const c=document.createElement('input');c.type='checkbox';c.checked=!!done[it.u];c.setAttribute('aria-label','Concluído: '+dr.data.n);c.onchange=()=>{done[it.u]=c.checked;ls.set('gk-done3',done);side()};row.append(c)}
+   if(!ro){const c=document.createElement('input');c.type='checkbox';c.checked=!!done[it.u];c.setAttribute('aria-label','Concluído: '+dr.data.n);c.onchange=()=>{done[it.u]=c.checked;ls.set('gk-done3',done);side()};const lab=document.createElement('label');lab.className='ck';lab.append(c);row.append(lab)}
    row.append(name)}
   $('list').append(row)});
 }
@@ -212,7 +313,7 @@ function show(){
  const x=r.data;$('mode').value=overrideMode||x.field||'area';
  $('title').textContent=x.n;$('goal').textContent=(x.goal?x.goal+' · ':'')+mins+' min';
  $('how').innerHTML=li(x.how);$('tips').innerHTML=li(x.tips);
- $('load').textContent=/^m-(aq|vc)$/.test(id)?mins+' minutos contínuos':AGE[a][0];$('mat').textContent='Material: '+(x.mat||'a definir');
+ $('load').textContent=x.load||(/^m-(aq|vc)$/.test(id)?mins+' minutos contínuos':AGE[a][0]);$('mat').textContent='Material: '+(x.mat||'a definir');
  $('author').textContent=r.owner==='modelo'?'Exercício modelo':'Criado por '+r.owner_name;$('ageNote').textContent=AGE[a][1];
  $('copy').textContent=mine(r)?'Editar desenho':'Copiar e editar';$('delD').hidden=!mine(r);
  side();draw();const frm=steps(x)>1;$('play').disabled=!frm;if(wantPlay&&frm)run();
@@ -249,9 +350,9 @@ function open(src,key){
  $('eHow').value=(src?.how||[]).join('\n');$('eTips').value=(src?.tips||[]).join('\n');$('eMat').value=src?.mat||'';$('eField').value=draft.field;
  $('ePub').checked=key?getDrill(key).pub:true;
  $('title').textContent=key?'Editando exercício':'Novo exercício';$('goal').textContent='';$('msg').textContent='';
- ['info','timerRow','ctl'].forEach(i=>$(i).hidden=true);$('editor').hidden=false;$('legend').hidden=true;$('title').scrollIntoView({block:'start'});side();stepsUI();draw();
+ ['info','timerRow','ctl','acts','legendBox'].forEach(i=>$(i).hidden=true);$('editor').hidden=false;$('title').scrollIntoView({block:'start'});side();stepsUI();draw();
 }
-function close(){halt();draft=null;sel=-1;['info','timerRow','ctl'].forEach(i=>$(i).hidden=false);$('editor').hidden=true;$('legend').hidden=false}
+function close(){halt();draft=null;sel=-1;['info','timerRow','ctl','acts','legendBox'].forEach(i=>$(i).hidden=false);$('editor').hidden=true}
 function stepsUI(){$('steps').innerHTML='';for(let i=0;i<draft.len;i++){const b=btn(i+1,()=>{halt();step=i;stepsUI();draw()},'Passo '+(i+1));b.setAttribute('aria-pressed',i===step);$('steps').append(b)}
  $('delStep').disabled=draft.len<2;const q=draft.pieces[sel];$('selName').textContent=q?KINDS[q.k].n+(q.pts.length>1||!isMoving(q.k)?'':''):'Nenhuma peça selecionada';
  const mv=q&&isMoving(q.k);$('curve').disabled=!mv||step===0;$('straight').disabled=!mv||step===0||!(q.pts[step]?.cx!=null);$('rotL').disabled=$('rotR').disabled=$('delP').disabled=!q;$('undo').disabled=!undo.length}
@@ -283,17 +384,20 @@ $('field').onpointerdown=e=>{if(!draft)return;if(playing){halt();draw()}
   else{const h=ctrl(q,Math.min(step,q.pts.length-1));if(h&&Math.hypot(m.x-h[0],m.y-h[1])<r*1.3)drag={t:'ctl'}}}
  if(!drag){let best=r*2.2,hit=-1;draft.pieces.forEach((q,i)=>{const p=q.pts[Math.min(step,q.pts.length-1)],d=Math.hypot(p.x-m.x,p.y-m.y);if(d<=best){best=d;hit=i}});
   sel=hit;if(hit>=0)drag={t:'move'}}
- if(drag){$('field').setPointerCapture(e.pointerId);snap()}stepsUI();draw()};
+ if(drag){$('field').setPointerCapture(e.pointerId);drag.moved=false}stepsUI();draw()};
 $('field').onpointermove=e=>{if(!draft||!drag)return;const m=PT(e),p=cur$();if(!p)return;
+ if(!drag.moved){drag.moved=true;snap()} /* só entra no “Desfazer” se a peça realmente se mexeu */
  if(drag.t==='move'){const M=MODES[draft.field].vb;p.x=Math.max(M[0]+.5,Math.min(-M[0]-.5,m.x));p.y=Math.max(-2,Math.min(-M[1]-3,m.y))}
  else if(drag.t==='rot'){p.a=Math.round((Math.atan2(m.x-p.x,m.y-p.y)*180/Math.PI+360)%360/5)*5%360}
  else{p.cx=m.x;p.cy=m.y}
  draw()};
 $('field').onpointerup=$('field').onpointercancel=()=>{if(drag){drag=null;stepsUI();draw()}};
+/* avisa antes de fechar a página com um exercício em edição */
+addEventListener('beforeunload',e=>{if(draft){e.preventDefault();e.returnValue=''}});
 $('cancel').onclick=()=>{close();go(curPlan()?.data.items.find(i=>i.d===id)||curPlan()?.data.items[0])};
 $('save').onclick=async()=>{const n=$('eName').value.trim();if(!n){$('msg').textContent='Dê um nome ao exercício.';$('eName').focus();return}
  if(!draft.pieces.length){$('msg').textContent='Coloque ao menos uma peça no campo.';return}
- const lines=i=>$(i).value.split('\n').map(t=>t.trim()).filter(Boolean);
+ const lines=i=>$(i).value.split('\n').map(t=>t.trim().slice(0,400)).filter(Boolean).slice(0,20);
  const data={n,m:Math.min(90,Math.max(1,Math.round(+$('eMin').value)||10)),goal:$('eGoal').value.trim(),how:lines('eHow'),tips:lines('eTips'),mat:$('eMat').value.trim(),field:draft.field,pieces:draft.pieces};
  $('save').disabled=true;
  try{const r=await api.save('drills',{id:draft.key||undefined,data,pub:$('ePub').checked});drills.set(r.id,r);
@@ -304,37 +408,63 @@ $('save').onclick=async()=>{const n=$('eName').value.trim();if(!n){$('msg').text
  catch(e){$('msg').textContent='Não salvou: '+e.message}finally{$('save').disabled=false}};
 
 /* ============ COMUNIDADE ============ */
-function thumb(r){const o=svgFor(r.data,{thumb:true});return `<svg viewBox="${o.vb.join(' ')}" aria-hidden="true">${o.s.replace('id="ar"','id="ar-t"').replace(/ id="[pr]\d+"/g,'')}</svg>`}
+function thumb(r){const o=svgFor(r.data,{thumb:true});return `<svg viewBox="${o.vb.join(' ')}" aria-hidden="true">${o.s.replace(/ id="[pr]\d+"/g,'')}</svg>`}
 function community(){
  const q=$('q').value.trim().toLowerCase(),hit=(...t)=>!q||t.join(' ').toLowerCase().includes(q);
- const P=plans.filter(()=>false);
- const others=allPlans.filter(p=>!mine(p)&&hit(p.data.name,p.owner_name)),D=[...drills.values()].filter(r=>!mine(r)&&hit(r.data.n,r.owner_name));
+ const recent=(a,b)=>(+new Date(b.created_at)||0)-(+new Date(a.created_at)||0);
+ const others=allPlans.filter(p=>!mine(p)&&hit(p.data.name,p.owner_name)).sort(recent),D=[...drills.values()].filter(r=>!mine(r)&&hit(r.data.n,r.owner_name)).sort(recent);
  $('comPlans').innerHTML=others.length?'':'<p class="mute">Nenhum treino de outros treinadores ainda.</p>';
  others.forEach(p=>{const c=document.createElement('div');c.className='card';const mm=p.data.items.reduce((t,i)=>t+i.m,0);
-  c.innerHTML=`<h3>${esc(p.data.name)}</h3><span class="by">por <b>${esc(p.owner_name)}</b> · ${p.data.items.length} exercícios · ${mm} min</span><span class="mute">${esc(p.data.items.map(i=>getDrill(i.d)?.data.n).filter(Boolean).join(', '))}</span>`;
+  c.innerHTML=`<h3>${esc(p.data.name)}</h3><span class="by">por <b>${esc(p.owner_name)}</b> · ${p.data.items.length} exercícios · ${esc(mm)} min</span><span class="mute">${esc(p.data.items.map(i=>getDrill(i.d)?.data.n).filter(Boolean).join(', '))}</span>`;
   const row=document.createElement('div');row.className='row';row.append(btn('Ver',()=>{foreign=p;editing=false;nav('treinar');go(p.data.items[0])},null,'primary'),btn('Copiar',async()=>{foreign=p;await copyPlan()}));c.append(row);$('comPlans').append(c)});
  $('comDrills').innerHTML=D.length?'':'<p class="mute">Nenhum exercício de outros treinadores ainda.</p>';
  D.forEach(r=>{const c=document.createElement('div');c.className='card';
-  c.innerHTML=thumb(r)+`<h3>${esc(r.data.n)}</h3><span class="by">por <b>${esc(r.owner_name)}</b> · ${r.data.m} min</span>`;
+  c.innerHTML=thumb(r)+`<h3>${esc(r.data.n)}</h3><span class="by">por <b>${esc(r.owner_name)}</b> · ${esc(r.data.m)} min</span>`;
   c.append(btn('Copiar e editar',()=>{nav('treinar');foreign=null;id=r.id;mins=r.data.m;open(r.data,null)}));$('comDrills').append(c)});
 }
 $('q').oninput=community;
+
+/* imprimir: monta uma folha limpa (desenho + instruções) de cada exercício do treino */
+function printPlan(){
+ const p=curPlan();if(!p||draft)return;
+ const total=p.data.items.reduce((t,i)=>t+i.m,0);
+ $('print').innerHTML=`<h1>${esc(p.data.name)}</h1><p class="meta">${esc(total)} min${readOnly()?' · por '+esc(p.owner_name):''}</p>`+
+  p.data.items.map((it,j)=>{const r=getDrill(it.d);if(!r)return'';const x=r.data;
+   return `<section class="pi"><h2>${j+1}. ${esc(x.n)} <small>${esc(it.m)} min</small></h2><div class="pr">${thumb(r)}<div>${x.goal?`<p><b>Objetivo:</b> ${esc(x.goal)}</p>`:''}<h3>Como fazer</h3><ol>${li(x.how)}</ol><h3>O que corrigir</h3><ul>${li(x.tips)}</ul><p><b>Material:</b> ${esc(x.mat||'a definir')}</p></div></div></section>`}).join('');
+ const t=document.title;document.title=p.data.name;window.print();document.title=t}
+$('printS').onclick=printPlan;
 let allPlans=[];
 
 /* ============ GOLEIROS ============ */
-const SK=['Pegada','Deslocamento','Queda','Posição','Reposição'];
-function table(){const t=$('eval');t.innerHTML='<tr><th>Atleta</th>'+SK.map(k=>`<th>${k}</th>`).join('')+'<th></th></tr>';
- if(!keepers.length)t.insertAdjacentHTML('beforeend','<tr><td colspan="7" class="mute">Nenhum atleta ainda. Digite o nome acima.</td></tr>');
- keepers.forEach((k,i)=>{const tr=t.insertRow();tr.insertCell().textContent=k.data.n;
-  SK.forEach((s,j)=>{const sel=document.createElement('select');sel.setAttribute('aria-label',s+' de '+k.data.n);['–',1,2,3,4,5].forEach(v=>sel.add(new Option(v,v)));sel.value=k.data.s[j]||'–';
-   sel.onchange=()=>{k.data.s[j]=sel.value;later('k'+k.id,()=>api.save('keepers',k).catch(e=>toast(e.message)))};tr.insertCell().append(sel)});
-  const b=document.createElement('button');b.textContent='Remover';b.onclick=()=>confirmBtn(b,async()=>{try{await api.del('keepers',k.id);keepers.splice(i,1);table()}catch(e){toast(e.message)}});tr.insertCell().append(b)})}
-$('add').onsubmit=async e=>{e.preventDefault();const n=$('name').value.trim();if(!n)return;try{keepers.push(await api.save('keepers',{data:{n,s:[]},pub:false}));$('name').value='';table()}catch(x){toast(x.message)}};
+const SKL={g:['Pegada','Deslocamento','Queda','Posição','Reposição'],l:['Passe','Controle','Posicionamento','Finalização','Decisão']};
+const GROUPS={g:'Goleiros',l:'Jogadores de linha'};
+function table(){const t=$('eval');t.innerHTML='';
+ if(!keepers.length){t.innerHTML='<tr><td class="mute">Nenhum atleta ainda. Digite o nome acima.</td></tr>';return}
+ for(const ty of['g','l']){const list=keepers.filter(k=>k.data.t===ty);if(!list.length)continue;
+  t.insertRow().innerHTML=`<th>${GROUPS[ty]}</th>`+SKL[ty].map(k=>`<th>${k}</th>`).join('')+'<th></th>';
+  list.forEach(k=>{const tr=t.insertRow();tr.insertCell().textContent=k.data.n;
+   SKL[ty].forEach((s,j)=>{const sel=document.createElement('select');sel.setAttribute('aria-label',s+' de '+k.data.n);['–',1,2,3,4,5].forEach(v=>sel.add(new Option(v,v)));sel.value=k.data.s[j]||'–';
+    sel.onchange=()=>{k.data.s[j]=sel.value==='–'?'':sel.value;later('k'+k.id,()=>api.save('keepers',k).catch(e=>toast(friendly(e))))};tr.insertCell().append(sel)});
+   const b=document.createElement('button');b.textContent='Remover';b.onclick=()=>confirmBtn(b,async()=>{try{await api.del('keepers',k.id);keepers=keepers.filter(x=>x!==k);table()}catch(e){toast(friendly(e))}});tr.insertCell().append(b)})}}
+$('add').onsubmit=async e=>{e.preventDefault();const n=$('name').value.trim();if(!n)return;try{keepers.push(await api.save('keepers',{data:{n,t:$('ktype').value,s:[]},pub:false}));$('name').value='';table()}catch(x){toast(friendly(x))}};
+
+/* ciclo de 4 semanas, por tipo de atleta */
+const CICLO={g:[['Postura e pegada','Ritmo lento, correção individual'],['Deslocamento e queda','Juntar passada lateral com defesa'],['Posicionamento e 1x1','Chutes de ângulos variados'],['Situações de jogo','Decisão rápida e reavaliação dos atletas']],
+ l:[['Base técnica: passe, controle e condução','Ritmo controlado, correção individual'],['Movimentação sem bola: apoio e desmarque','Acrescentar oposição passiva'],['Decisão sob pressão: jogos reduzidos e 1x1','Oposição ativa, menos tempo para decidir'],['Situações de jogo: transições e finalização','Jogo condicionado e reavaliação dos atletas']]};
+function cycle(){const k=$('cycleSel').value;ls.set('gk-cycle',k);
+ $('cycle').innerHTML='<tr><th>Semana</th><th>Foco</th><th>Como progredir</th></tr>'+CICLO[k].map((r,i)=>`<tr><td>${i+1}</td><td>${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join('')}
+$('cycleSel').value=CICLO[ls.get('gk-cycle','g')]?ls.get('gk-cycle','g'):'g';$('cycleSel').onchange=cycle;cycle();
 
 /* ============ NAVEGAÇÃO / LOGIN ============ */
-function nav(v){view=v;['treinar','comunidade','goleiros'].forEach(x=>{$('v-'+x).hidden=x!==v});[...$('nav').children].forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v));
- if(v!=='treinar')halt();else if(id)show();if(v==='comunidade')community()}
-$('nav').onclick=e=>{const v=e.target.dataset?.v;if(v&&!draft)nav(v)};
+function nav(v){view=v;['treinar','comunidade','goleiros'].forEach(x=>{$('v-'+x).hidden=x!==v});document.querySelectorAll('[data-v]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v));scrollTo({top:0});
+ if(v!=='treinar')halt();else if(id)show();
+ if(v==='comunidade'){community();refreshCommunity().then(()=>{if(view==='comunidade')community()})}}
+/* menu do topo (computador) e barra inferior (celular) */
+document.addEventListener('click',e=>{const b=e.target.closest('[data-v]');if(b&&!draft)nav(b.dataset.v)});
+/* abas "Como fazer / Corrigir / Material" */
+function setTab(k){document.querySelectorAll('#info [data-tab]').forEach(b=>{const on=b.dataset.tab===k;b.setAttribute('aria-pressed',on);$('tab-'+b.dataset.tab).hidden=!on})}
+$('info').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b)setTab(b.dataset.tab)});
+setTab('how');setPlay(false);
 let mode='in';
 function authMode(m){mode=m;$('tabIn').setAttribute('aria-pressed',m==='in');$('tabUp').setAttribute('aria-pressed',m==='up');$('authBtn').textContent=m==='in'?'Entrar':'Criar conta';$('pass').autocomplete=m==='in'?'current-password':'new-password';$('authMsg').textContent=''}
 $('tabIn').onclick=()=>authMode('in');$('tabUp').onclick=()=>authMode('up');
@@ -343,20 +473,36 @@ $('authForm').onsubmit=async e=>{e.preventDefault();const n=$('user').value.trim
  if(p.length<6){m.textContent='A senha precisa ter ao menos 6 caracteres.';return}
  $('authBtn').disabled=true;
  try{me=await(mode==='in'?api.signIn(n,p):api.signUp(n,p));$('pass').value='';await enter()}
- catch(x){m.textContent=/Invalid login/i.test(x.message)?'Usuário ou senha incorretos.':/already/i.test(x.message)?'Esse usuário já existe.':x.message}
+ catch(x){m.textContent=friendly(x)}
  finally{$('authBtn').disabled=false}};
 $('out').onclick=async()=>{halt();stop();await api.signOut();me=null;draft=null;$('app').hidden=true;$('auth').hidden=false};
+/* traduz erros técnicos em algo que o treinador consegue resolver */
+function friendly(e){const m=String(e?.message||e);
+ if(/does not exist|schema cache|PGRST20|42P01/i.test(m))return'O banco ainda não foi preparado. Rode o arquivo supabase.sql no Supabase (veja o README).';
+ if(/Invalid login/i.test(m))return'Usuário ou senha incorretos.';
+ if(/already (registered|exists)/i.test(m))return'Esse usuário já existe.';
+ if(/rate limit|too many/i.test(m))return'Muitas tentativas seguidas. Espere um minuto e tente de novo.';
+ if(/failed to fetch|networkerror|load failed/i.test(m))return'Sem conexão com o servidor. Verifique a internet e tente de novo.';
+ return m}
 async function enter(){
- $('auth').hidden=true;$('app').hidden=false;$('me').textContent='@'+me.name;
- const [D,P,K]=await Promise.all([api.list('drills'),api.list('plans'),api.list('keepers')]);
- drills=new Map(D.map(r=>[r.id,r]));allPlans=P;plans=P.filter(mine);keepers=K.filter(mine);
- if(!plans.length){for(const[n,ids]of DEFAULT_PLANS){const r=await api.save('plans',{data:{name:n,items:ids.map(d=>({u:uid(),d:'m-'+d,m:BUILTIN['m-'+d].data.m}))},pub:true});plans.push(r);allPlans.push(r)}}
+ $('auth').hidden=true;$('app').hidden=false;$('me').textContent='@'+me.name;$('av').textContent=(me.name||'?')[0].toUpperCase();
+ try{
+  const [D,P,K]=await Promise.all([api.list('drills',me.id),api.list('plans',me.id),api.list('keepers',me.id)]);
+  drills=new Map(D.map(r=>[r.id,r]));allPlans=P;plans=P.filter(mine);keepers=K.filter(mine);
+  /* treinos de exemplo ficam privados: publicar é decisão de cada um */
+  if(!plans.length){for(const[n,ids]of DEFAULT_PLANS){const r=await api.save('plans',{data:{name:n,items:ids.map(d=>({u:uid(),d:'m-'+d,m:BUILTIN['m-'+d].data.m}))},pub:false});plans.push(r);allPlans.push(r)}}
+ }catch(e){$('app').hidden=true;$('auth').hidden=false;throw e}
  plans.forEach(p=>{p.data.items=p.data.items.filter(i=>getDrill(i.d))});
  si=0;foreign=null;editing=false;draft=null;view='treinar';
  nav('treinar');go(plans[0]?.data.items[0]);table();
 }
+/* recarrega o que outros treinadores publicaram desde que você entrou */
+async function refreshCommunity(){
+ try{const[D,P]=await Promise.all([api.list('drills',me.id),api.list('plans',me.id)]);
+  D.forEach(r=>{if(!mine(r)||!drills.has(r.id))drills.set(r.id,r)});allPlans=[...plans,...P.filter(p=>!mine(p))]}
+ catch(e){toast('Não atualizou a comunidade: '+friendly(e))}}
 (async()=>{
  api.init();$('demo').hidden=REMOTE;
  try{me=await api.user()}catch{me=null}
- if(me)try{await enter()}catch(e){$('auth').hidden=false;$('authMsg').textContent='Não foi possível carregar: '+e.message}else $('auth').hidden=false;
+ if(me)try{await enter()}catch(e){$('authMsg').textContent='Não foi possível carregar: '+friendly(e)}else $('auth').hidden=false;
 })();
