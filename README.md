@@ -1,55 +1,58 @@
-# Planos de Treinos
+# Facility Soccer
 
-Site para montar planos de treino de goleiros e jogadores de linha, desenhar exercícios no campo (área, meio campo ou campo inteiro) com movimentos animados, imprimir a sessão e ver os treinos de outros treinadores. Cada pessoa cria uma conta com **nome de usuário, e-mail e senha**, e pode ter uma foto de perfil.
+Platform for soccer coaches, schools/clubs and arenas. Phase 1 (this code): accounts and security.
+The original training site (static HTML/JS + Supabase) lives in `legacy/` as a reference only; its features are ported in phase 2.
+The `main` branch still holds and serves that original site until this platform is ready.
 
-Site estático (GitHub Pages) + banco e login no Supabase (gratuito). Funciona no computador, no Android e no iPhone/iPad.
+- `web/`: React + Vite + TypeScript front end
+- `server/`: FastAPI (Python) API, SQLAlchemy, Alembic migrations in `migrations/`
+- `api/index.py`: Vercel entry point for the API
+- `tests/`: API tests (pytest)
+- `legacy/`: the original site, kept for reference
 
-## Colocar no ar (cerca de 10 minutos)
+## Run locally
 
-### 1. Supabase
-1. Crie uma conta em supabase.com e um projeto novo.
-2. Em **SQL Editor**, cole o conteúdo de `supabase.sql` e clique em **Run**. O arquivo pode ser rodado de novo sem problema: **rode-o outra vez sempre que atualizar o site**, para receber as regras de segurança mais novas.
-3. Em **Authentication > Providers > Email**, desligue **Confirm email** (assim a conta nasce já pronta para usar).
-4. Em **Authentication > URL Configuration**, coloque em **Site URL** o endereço do seu site (ex.: `https://SEU-USUARIO.github.io/planos-de-treinos/`) e adicione o mesmo endereço em **Redirect URLs**. Sem isso o link do e-mail "esqueci minha senha" não volta para o site.
-5. **Enviar e-mails de recuperação:** o envio padrão do Supabase só entrega para e-mails da própria equipe do projeto e tem limite baixo. Para qualquer treinador receber o link, configure um servidor de e-mail (SMTP) em **Authentication > Emails > SMTP Settings** (Resend, Brevo, Gmail com senha de app etc. têm plano gratuito). Se não configurar, tudo funciona, menos o envio do e-mail de recuperação.
-6. Em **Project Settings > API**, copie a **Project URL** e a chave **anon public**.
-7. Cole os dois valores em `config.js`.
+Needs Python 3.12+ and Node 20+.
 
-A chave anon é pública por natureza. Quem protege os dados são as regras do `supabase.sql`: cada pessoa só altera o que é dela, a lista de atletas e o perfil são privados, e treinos/exercícios só aparecem para outros se estiverem marcados como visíveis. O servidor também limita o tamanho de cada registro, garante que cada nome de usuário seja único e define o nome do autor a partir do perfil (não dá para se passar por outra pessoa).
+```bash
+python -m venv .venv
+.venv/Scripts/pip install -r requirements-dev.txt      # macOS/Linux: .venv/bin/pip
+cp .env.example .env
+python scripts/gen_secrets.py                           # paste the 3 lines into .env
+.venv/Scripts/alembic upgrade head                      # creates dev.db (SQLite)
+.venv/Scripts/python -m uvicorn server.main:app --port 8000
 
-### Contas, entrada e senha
-- **Conta nova:** usuário + e-mail + senha. Entra-se com o **e-mail** e a senha.
-- **Contas antigas** (criadas sem e-mail) continuam entrando só com o usuário. Para ganhar recuperação de senha, a pessoa abre o perfil (bolinha no topo) e cadastra um e-mail. Se o Supabase pedir confirmação, ela confirma pelo link recebido; depois disso entra com o e-mail (o nome de usuário continua o mesmo). Se a confirmação nunca chegar, desligue **Secure email change** em Authentication > Providers > Email, pois a conta antiga não tem um e-mail real para confirmar a troca.
-- **Esqueci minha senha:** na tela de entrada. A pessoa recebe um link, abre o site e escolhe a nova senha.
-- **Ver a senha:** não é possível. Ela é guardada criptografada e ninguém, nem o site, consegue lê-la. No perfil dá para criar uma nova (com botão "Mostrar" para conferir o que digitou).
-- Quem administra o projeto também pode redefinir uma senha em **Authentication > Users** no painel do Supabase.
+cd web && npm install && npm run dev                    # http://localhost:5173
+```
 
-### 2. GitHub Pages
-1. Crie um repositório (ex.: `planos-de-treinos`) e envie estes arquivos para a raiz.
-2. Em **Settings > Pages**, escolha **Deploy from a branch**, branch `main`, pasta `/ (root)`.
-3. Em alguns minutos o site abre em `https://SEU-USUARIO.github.io/planos-de-treinos/`.
+Without `RESEND_API_KEY`, the password-reset link is printed in the API console (development only).
+Tests: `.venv/Scripts/python -m pytest`.
 
-Se o navegador mostrar a versão antiga depois de uma atualização, recarregue a página (no celular, feche e abra de novo).
+## Deploy (Vercel + Neon Postgres, free tiers)
 
-## Testar sem Supabase
-Com `config.js` em branco o site abre em **modo demonstração**: contas e treinos ficam só no navegador. Serve para conhecer, mas não compartilha com outras pessoas.
+1. Push the repo to GitHub and import it in Vercel (root directory = repository root; `vercel.json` does the rest).
+2. In Vercel > Storage, add a **Neon** Postgres database. It sets `DATABASE_URL` for you (use the pooled URL).
+3. In Vercel > Settings > Environment Variables, set, with values from `python scripts/gen_secrets.py`
+   (new values, different from your local ones):
+   `ENVIRONMENT=production`, `JWT_SECRET`, `ENCRYPTION_KEYS`, `BLIND_INDEX_KEY`,
+   `APP_URL=https://your-domain`, `IP_HEADER=x-forwarded-for`, `RESEND_API_KEY`, `EMAIL_FROM`.
+4. Create the tables from your machine, pointing at Neon:
+   `DATABASE_URL="postgresql://..." ENVIRONMENT=production ... alembic upgrade head`
+   (run it again after every change that adds a migration).
+5. **Back up `ENCRYPTION_KEYS` and `BLIND_INDEX_KEY` in a password manager.** If they are lost, e-mails,
+   photos and 2FA secrets in the database can no longer be read and nobody can log in by e-mail.
 
-## O que o site faz
-- **Treinar**: sessões prontas (goleiros e jogadores de linha) com exercícios animados. Veja o passo a passo, correções e material, cronômetro com aviso sonoro e vibração ao terminar, e marque o que já foi feito.
-- **Imprimir**: o botão *Imprimir* gera uma folha por exercício (desenho, objetivo, como fazer, correções e material).
-- **Comunidade**: treinos e exercícios que outros treinadores deixaram visíveis. Mostra os 150 mais recentes e atualiza ao abrir a aba.
-- **Atletas**: ficha privada com avaliação por fundamentos (goleiro ou jogador de linha) e sugestão de ciclo de 4 semanas.
-- **Perfil**: toque na bolinha com a inicial no topo. Dá para ver a conta e o e-mail, colocar ou remover a foto (ela é recortada em quadrado e reduzida automaticamente), criar uma nova senha, cadastrar o e-mail de recuperação e sair.
-- **Celular**: barra de navegação embaixo, campo em tela cheia e botões grandes. Pode ser adicionado à tela inicial (manifest incluso). O ícone usa SVG; no iPhone a tela inicial aceita melhor um PNG `apple-touch-icon`, que você pode adicionar se quiser.
+## Security
 
-## Como usar o editor
-- **Novo exercício**, depois arraste as peças no campo.
-- **+ Passo** cria o próximo movimento: arraste goleiro, bola e jogadores para onde devem ir.
-- Peça selecionada: arraste a **bolinha branca** para girar, ou use ⟲/⟳ 45°. **Fazer curva** cria um losango amarelo que você arrasta para curvar o caminho.
-- Peças: goleiro, zagueiro, lateral, volante, meia, ponta, atacante, treinador, bola, bola parada, cone e mini-gol.
-- Ao sair com alterações não salvas, o navegador avisa.
+| Area | What is done |
+|---|---|
+| Secrets | Only in environment variables (`.env` is git-ignored). Held as `SecretStr`, never logged. The app refuses to start with missing or weak keys, or with SQLite/http in production. |
+| Passwords | Argon2id, at least 10 characters, cannot contain the username or e-mail. Hashes are upgraded on login when parameters change. |
+| Encryption at rest | E-mail, profile photo and 2FA secret are encrypted (Fernet: AES + HMAC) before reaching the database. E-mail lookups use an HMAC "blind index". Keys can be rotated: put the new key first in `ENCRYPTION_KEYS`. |
+| Tokens | Access token: JWT valid 15 min, kept only in memory. Refresh token: random, stored hashed, in an `httpOnly` + `Secure` + `SameSite=Strict` cookie limited to `/api/auth`, rotated on every use; reuse of an old token kills the session. Password change/reset logs out every device. |
+| Two-factor (2FA) | TOTP (any authenticator app), QR generated in the browser, a used code cannot be replayed, 10 single-use recovery codes (stored hashed). Enabling needs the password; disabling needs password + code. |
+| Rate limiting | Stored in Postgres (works across serverless instances). Login: 5/min per IP+account, 30/15 min per IP; account locks 15 min after 10 failures. 2FA: 5 codes per 5 min. Sign-up: 5/hour per IP. Password reset: 3/hour per e-mail. |
+| Enumeration | Wrong password and unknown e-mail give the same answer in the same time; "forgot password" answers the same for any e-mail. |
+| Web | CSP, HSTS, `X-Frame-Options: DENY`, `nosniff`, no referrer, 256 KB body limit, CSRF header check on cookie routes, API docs off in production, photo checked as real JPEG. |
 
-## Segurança
-- Tudo que vem do banco é validado e limpo antes de aparecer na tela (evita código malicioso em treinos de terceiros). Isso vale também para a foto de perfil: só é aceito JPEG pequeno em base64, tanto no site quanto no banco.
-- Treino sem exercícios mostra o campo vazio com uma orientação (em vez de tela em branco).
-- `index.html` tem uma política de segurança de conteúdo (CSP). Se você usar um domínio próprio no Supabase (que não termine em `supabase.co`), ajuste `connect-src` no `<meta http-equiv="Content-Security-Policy">`.
+Not done yet: e-mail verification on sign-up, breached-password check (Have I Been Pwned), audit log.
