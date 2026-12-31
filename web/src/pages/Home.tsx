@@ -2,7 +2,6 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../auth";
 
 const MODULES = [
-  { title: "Treinos", text: "Planos de treino, editor de exercícios animados no campo, comunidade e fichas de atletas.", soon: "Próxima fase" },
   { title: "Escolinha e clube", text: "Turmas, alunos e responsáveis, chamada e mensalidades.", soon: "Em breve" },
   { title: "Arena e quadras", text: "Agenda de horários, reservas, clientes e pagamentos.", soon: "Em breve" },
 ];
@@ -22,6 +21,12 @@ export default function Home() {
         </div>
       )}
       <div className="grid">
+        <article className="card stack module">
+          <span className="tag">Novo</span>
+          <h2>Treinos e táticas</h2>
+          <p className="mute">Desenhe a jogada no campo, anime passo a passo e assista em 3D.</p>
+          <Link className="button primary" to="/treinos">Abrir</Link>
+        </article>
         {MODULES.map((m) => (
           <article key={m.title} className="card stack module">
             <span className="tag">{m.soon}</span>

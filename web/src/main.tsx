@@ -10,6 +10,8 @@ import { BrowserRouter, Link, NavLink, Navigate, Outlet, Route, Routes, useLocat
 import { AuthProvider, useAuth } from "./auth";
 import { Avatar } from "./components/ui";
 import Account from "./pages/Account";
+import DrillEditorPage from "./pages/DrillEditor";
+import Drills from "./pages/Drills";
 import Home from "./pages/Home";
 import Login from "./pages/Login";
 import { Forgot, Reset } from "./pages/PasswordReset";
@@ -30,6 +32,7 @@ function Private() {
         <Link to="/" className="brand"><img src="/icon.svg" alt="" width={30} height={30} /><span>Facility Soccer</span></Link>
         <nav className="row">
           <NavLink to="/" end>Início</NavLink>
+          <NavLink to="/treinos">Treinos</NavLink>
           <NavLink to="/conta" aria-label="Minha conta"><Avatar src={user!.avatar} name={user!.username} /></NavLink>
           <button className="ghost small" onClick={() => void logout()}>Sair</button>
         </nav>
@@ -57,6 +60,9 @@ createRoot(document.getElementById("root")!).render(
           <Route path="/redefinir-senha" element={<Reset />} />
           <Route element={<Private />}>
             <Route path="/" element={<Home />} />
+            <Route path="/treinos" element={<Drills />} />
+            <Route path="/treinos/novo" element={<DrillEditorPage />} />
+            <Route path="/treinos/:id" element={<DrillEditorPage />} />
             <Route path="/conta" element={<Account />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />

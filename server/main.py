@@ -7,10 +7,11 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from .config import get_settings
-from .routers import auth, me
+from .routers import auth, drills, me
 
 log = logging.getLogger("facility")
 MAX_BODY = 256 * 1024  # bytes; the biggest legit payload is a ~60 KB profile photo
+MAX_DRILL = 1024 * 1024  # drills have as many steps as the coach wants: this is some 800 steps of an 11 x 11
 
 SECURITY_HEADERS = {
     "Strict-Transport-Security": "max-age=63072000; includeSubDomains; preload",
@@ -28,7 +29,7 @@ SECURITY_HEADERS = {
 class SecurityMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         length = request.headers.get("content-length")
-        if length and (not length.isdigit() or int(length) > MAX_BODY):
+        if length and (not length.isdigit() or int(length) > (MAX_DRILL if request.url.path.startswith("/api/drills") else MAX_BODY)):
             return JSONResponse({"detail": "Conteúdo grande demais."}, status_code=413)
         response = await call_next(request)
         for k, v in SECURITY_HEADERS.items():
@@ -64,12 +65,13 @@ def create_app() -> FastAPI:
             CORSMiddleware,
             allow_origins=s.cors_origins,  # explicit list, never "*" together with credentials
             allow_credentials=True,
-            allow_methods=["GET", "POST", "PATCH", "DELETE"],
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
             allow_headers=["Authorization", "Content-Type", "X-Requested-With"],
         )
 
     app.include_router(auth.router)
     app.include_router(me.router)
+    app.include_router(drills.router)
 
     @app.get("/api/health")
     def health() -> dict:
